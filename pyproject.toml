@@ -2,6 +2,8 @@
 name = "cookidoo-mcp"
 version = "0.1.0"
 description = "MCP server that uploads recipes from LLM sessions to Cookidoo (Thermomix)"
+license = "MIT"
+authors = [{ name = "Jörg Sädtler" }]
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=3.4",
