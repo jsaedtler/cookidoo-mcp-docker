@@ -118,8 +118,24 @@ unless real credentials are present in `.env`.
 
 ## Docker
 
-Build and run as a permanently running container (for example on a home
-server):
+### Prebuilt image (recommended)
+
+Every push to main builds a multi-arch image (amd64/arm64) via GitHub
+Actions and publishes it as
+`ghcr.io/jsaedtler/cookidoo-mcp-docker:latest`. On the server you only
+need the credentials file and one script:
+
+```bash
+sudo mkdir -p /docker/cookidoo-mcp
+sudo cp .env.example /docker/cookidoo-mcp/.env   # fill in your credentials
+./deploy/update-cookidoo-mcp.sh
+```
+
+`deploy/update-cookidoo-mcp.sh` stops and removes the old container,
+pulls the latest image and starts it again with `--restart=unless-stopped`.
+Re-run it any time to update.
+
+### Build locally
 
 ```bash
 cp .env.example .env   # fill in your Cookidoo credentials
