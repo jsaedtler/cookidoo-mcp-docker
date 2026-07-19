@@ -164,6 +164,10 @@ Notes:
 
 - Credentials are injected at runtime via `env_file`; the `.env` file is
   never baked into the image (see `.dockerignore`).
+- The container binds `::` (dual-stack). If the Docker daemon runs with
+  `ip6tables: true`, published ports are DNATed to the container's IPv6
+  address, so a v4-only bind would time out for all IPv6 clients even
+  though the port looks open on IPv4.
 - The image runs as a non-root user and binds `0.0.0.0` inside the
   container. It builds on both amd64 and arm64.
 - Typical deployment on a server: clone the repository, create `.env`,

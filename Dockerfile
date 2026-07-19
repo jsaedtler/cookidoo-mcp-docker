@@ -23,7 +23,10 @@ RUN useradd --create-home app
 USER app
 
 # Inside the container the server must be reachable from outside.
-ENV MCP_HOST=0.0.0.0 \
+# "::" binds dual-stack: with Docker's ip6tables enabled, published ports
+# are DNATed to the container's IPv6 address, so an IPv4-only bind would
+# silently black-hole all IPv6 traffic.
+ENV MCP_HOST=:: \
     MCP_PORT=8000
 
 EXPOSE 8000

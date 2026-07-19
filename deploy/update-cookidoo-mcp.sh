@@ -28,7 +28,7 @@ docker run \
    --restart=unless-stopped \
    -p "$PORT":8000 \
    --env-file "$ENV_FILE" \
-   -e MCP_HOST=0.0.0.0 \
+   -e MCP_HOST=:: \
    -e TZ=Europe/Berlin \
    "${SSL_ARGS[@]}" \
    ghcr.io/jsaedtler/cookidoo-mcp-docker

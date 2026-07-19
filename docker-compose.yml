@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      MCP_HOST: 0.0.0.0
+      MCP_HOST: "::"
       # For https, mount your certificate below and uncomment:
       # MCP_SSL_CERTFILE: /ssl/fullchain.pem
       # MCP_SSL_KEYFILE: /ssl/privkey.pem
