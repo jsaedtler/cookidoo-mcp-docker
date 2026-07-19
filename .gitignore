@@ -1,5 +1,9 @@
 .env
 .claude/settings.local.json
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
 
 # A machine-global gitignore may exclude CLAUDE.md; this repo tracks it deliberately
 !CLAUDE.md

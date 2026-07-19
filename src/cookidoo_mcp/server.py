@@ -1,0 +1,276 @@
+"""FastMCP server exposing Cookidoo tools for Thermomix TM7 recipes."""
+
+import dataclasses
+import logging
+from contextlib import asynccontextmanager
+from datetime import date
+from functools import wraps
+from typing import Any
+
+import aiohttp
+from cookidoo_api import CookidooAuthException, CookidooException
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+
+from cookidoo_mcp.config import load_settings
+from cookidoo_mcp.cookidoo_client import CookidooClient
+from cookidoo_mcp.guidance import RECIPE_GUIDE, SERVER_INSTRUCTIONS
+from cookidoo_mcp.models import Ingredient, Recipe, RecipeStep
+
+logger = logging.getLogger(__name__)
+
+_client: CookidooClient | None = None
+
+
+async def close_client() -> None:
+    """Close and drop the module-level client."""
+    global _client
+    if _client is not None:
+        await _client.close()
+        _client = None
+
+
+@asynccontextmanager
+async def _lifespan(server: FastMCP):
+    """Close the shared aiohttp session when the server shuts down."""
+    try:
+        yield {}
+    finally:
+        await close_client()
+
+
+mcp = FastMCP("cookidoo", instructions=SERVER_INSTRUCTIONS, lifespan=_lifespan)
+
+
+def set_client(client: CookidooClient | None) -> None:
+    """Replace the module-level client (used by tests)."""
+    global _client
+    _client = client
+
+
+async def get_client() -> CookidooClient:
+    """Return the logged-in Cookidoo client, constructing it lazily."""
+    global _client
+    if _client is None:
+        settings = load_settings()
+        _client = CookidooClient(
+            email=settings.email,
+            password=settings.password,
+            country=settings.country,
+            language=settings.language,
+        )
+    await _client.ensure_login()
+    return _client
+
+
+def _tool_errors(func):
+    """Turn Cookidoo and network errors into readable German ToolErrors.
+
+    On an auth error the client is invalidated and the call retried once, so
+    an expired session triggers a fresh login instead of failing forever.
+    """
+
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        try:
+            try:
+                return await func(*args, **kwargs)
+            except CookidooAuthException:
+                logger.info(
+                    "Cookidoo session invalid in %s, retrying with a fresh login",
+                    func.__name__,
+                )
+                if _client is not None:
+                    await _client.invalidate()
+                return await func(*args, **kwargs)
+        except (CookidooException, aiohttp.ClientError, RuntimeError, ValueError) as exc:
+            logger.exception("Cookidoo call in %s failed", func.__name__)
+            raise ToolError(f"Cookidoo-Fehler in {func.__name__}: {exc}") from exc
+
+    return wrapper
+
+
+def _asdict(value: Any) -> dict:
+    """Convert a cookidoo-api dataclass (or mapping) to a plain dict."""
+    if dataclasses.is_dataclass(value):
+        return dataclasses.asdict(value)
+    return dict(value)
+
+
+def _parse_day(day: str) -> date:
+    try:
+        return date.fromisoformat(day)
+    except ValueError as exc:
+        raise ToolError(
+            f"Ungueltiges Datum {day!r}, erwartet wird das Format YYYY-MM-DD."
+        ) from exc
+
+
+@mcp.tool()
+@_tool_errors
+async def upload_recipe(
+    name: str,
+    ingredients: list[Ingredient],
+    steps: list[RecipeStep],
+    servings: int = 4,
+    prep_time_minutes: int = 30,
+    total_time_minutes: int = 60,
+    hints: list[str] | None = None,
+) -> dict:
+    """Laedt ein Custom-Rezept fuer den Thermomix nach Cookidoo hoch.
+
+    Regeln fuer den Aufbau (vollstaendige Anleitung: Resource
+    cookidoo://rezept-anleitung):
+    - Geraete-Einstellungen (Zeit, Temperatur, Stufe, Linkslauf) NIEMALS in
+      den Schritt-Text schreiben. Nutze pro Schritt die strukturierten Felder
+      time_seconds, temperature (37-120 oder "varoma"), speed (0.5-10 in
+      halben Stufen, "turbo", "ruehrstufe") und reverse; der Server erzeugt die Notation und die
+      Cookidoo-Annotationen selbst.
+    - Schritt-Text im Imperativ, beginnt mit einem Verb, eine Aktion pro
+      Schritt. Das Gefaess heisst immer "Mixtopf", niemals "Thermomix".
+    - Zutatenmengen NIEMALS im Schritt-Text wiederholen; Artikel verwenden
+      ("das Mehl zugeben", nicht "200 g Mehl zugeben"). Mengen stehen nur in
+      der Zutatenliste mit getrennten Feldern quantity, unit und name.
+    - Das fertige Rezept zuerst dem Benutzer vollstaendig anzeigen und erst
+      nach dessen ausdruecklicher Freigabe hochladen.
+    """
+    client = await get_client()
+    settings = load_settings()
+    recipe = Recipe(
+        name=name,
+        ingredients=ingredients,
+        steps=steps,
+        servings=servings,
+        prep_time_minutes=prep_time_minutes,
+        total_time_minutes=total_time_minutes,
+        hints=hints or [],
+    )
+    payload = recipe.to_payload(settings.thermomix_model)
+    return await client.create_custom_recipe(name, payload)
+
+
+@mcp.tool()
+@_tool_errors
+async def list_custom_recipes() -> list[dict]:
+    """Listet alle eigenen Custom-Rezepte mit id, Name, Gesamtzeit und URL."""
+    client = await get_client()
+    return await client.list_custom_recipes()
+
+
+@mcp.tool()
+@_tool_errors
+async def get_custom_recipe(recipe_id: str) -> dict:
+    """Liest ein eigenes Custom-Rezept mit Zutaten und Schritten."""
+    client = await get_client()
+    return _asdict(await client.api.get_custom_recipe(recipe_id))
+
+
+@mcp.tool()
+@_tool_errors
+async def delete_custom_recipe(recipe_id: str) -> str:
+    """Loescht ein eigenes Custom-Rezept endgueltig."""
+    client = await get_client()
+    await client.api.remove_custom_recipe(recipe_id)
+    return f"Das Custom-Rezept {recipe_id} wurde geloescht."
+
+
+@mcp.tool()
+@_tool_errors
+async def get_recipe_details(recipe_id: str) -> dict:
+    """Liest die Details eines offiziellen Cookidoo-Rezepts."""
+    client = await get_client()
+    return _asdict(await client.api.get_recipe_details(recipe_id))
+
+
+@mcp.tool()
+@_tool_errors
+async def get_shopping_list() -> dict:
+    """Liest die Einkaufsliste: Rezepte, Zutaten und zusaetzliche Artikel."""
+    client = await get_client()
+    recipes = await client.api.get_shopping_list_recipes()
+    ingredients = await client.api.get_ingredient_items()
+    additional = await client.api.get_additional_items()
+    return {
+        "recipes": [_asdict(recipe) for recipe in recipes],
+        "ingredients": [_asdict(item) for item in ingredients],
+        "additional_items": [_asdict(item) for item in additional],
+    }
+
+
+@mcp.tool()
+@_tool_errors
+async def add_items_to_shopping_list(items: list[str]) -> list[dict]:
+    """Setzt freie Artikel (z. B. "Milch") auf die Einkaufsliste."""
+    client = await get_client()
+    added = await client.api.add_additional_items(items)
+    return [_asdict(item) for item in added]
+
+
+@mcp.tool()
+@_tool_errors
+async def add_recipe_to_shopping_list(recipe_id: str, is_custom: bool = False) -> list[dict]:
+    """Setzt die Zutaten eines Rezepts auf die Einkaufsliste.
+
+    Fuer eigene Custom-Rezepte is_custom=true setzen.
+    """
+    client = await get_client()
+    if is_custom:
+        added = await client.api.add_ingredient_items_for_custom_recipes([recipe_id])
+    else:
+        added = await client.api.add_ingredient_items_for_recipes([recipe_id])
+    return [_asdict(item) for item in added]
+
+
+@mcp.tool()
+@_tool_errors
+async def get_meal_plan(day: str) -> list[dict]:
+    """Liest den Wochenplan der Kalenderwoche, die den Tag (YYYY-MM-DD) enthaelt."""
+    client = await get_client()
+    days = await client.api.get_recipes_in_calendar_week(_parse_day(day))
+    return [_asdict(entry) for entry in days]
+
+
+@mcp.tool()
+@_tool_errors
+async def add_recipe_to_meal_plan(day: str, recipe_id: str, is_custom: bool = False) -> dict:
+    """Plant ein Rezept fuer einen Tag (YYYY-MM-DD) im Wochenplan ein.
+
+    Fuer eigene Custom-Rezepte is_custom=true setzen.
+    """
+    client = await get_client()
+    parsed = _parse_day(day)
+    if is_custom:
+        result = await client.api.add_custom_recipes_to_calendar(parsed, [recipe_id])
+    else:
+        result = await client.api.add_recipes_to_calendar(parsed, [recipe_id])
+    return _asdict(result)
+
+
+@mcp.prompt(name="thermomix-rezept-erstellen")
+def recipe_prompt(gericht: str = "") -> str:
+    """Vollstaendige Schreibanleitung fuer Thermomix-Rezepte, optional mit Gericht."""
+    if gericht:
+        return (
+            f"{RECIPE_GUIDE}\n"
+            f"Erstelle nach diesen Regeln ein Thermomix-Rezept fuer: {gericht}"
+        )
+    return RECIPE_GUIDE
+
+
+@mcp.resource("cookidoo://rezept-anleitung")
+def recipe_guide() -> str:
+    """Die vollstaendige Schreibanleitung fuer Thermomix-Rezepte."""
+    return RECIPE_GUIDE
+
+
+def main() -> None:
+    """Run the server with transport settings from the environment."""
+    settings = load_settings()
+    if settings.transport == "http":
+        mcp.run(transport="http", host=settings.host, port=settings.port)
+    else:
+        mcp.run()
+
+
+if __name__ == "__main__":
+    main()

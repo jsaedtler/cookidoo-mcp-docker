@@ -1,0 +1,121 @@
+# cookidoo-mcp
+
+An MCP server that bridges LLM sessions (Claude, Gemini, or any MCP client)
+to Cookidoo custom recipes on a Thermomix (TM7 by default). Describe a recipe
+in a chat, and the server uploads it as a Cookidoo custom recipe with proper
+structured Thermomix settings (time, temperature, speed, reverse) so it looks
+and behaves like an official recipe on the device.
+
+The server ships its own German authoring guide as an MCP prompt and resource,
+so the writing rules for Thermomix steps do not have to live in your prompts.
+
+Disclaimer: Cookidoo/Vorwerk offers no official public API. This project
+relies on the reverse-engineered API of
+[miaucl/cookidoo-api](https://github.com/miaucl/cookidoo-api) and may break
+whenever the Cookidoo backend changes. Use at your own risk.
+
+Prior art this project builds on:
+
+- [miaucl/cookidoo-api](https://github.com/miaucl/cookidoo-api) - the
+  unofficial Cookidoo API library used for login and session handling
+- [alexandrepa/mcp-cookidoo](https://github.com/alexandrepa/mcp-cookidoo) -
+  first Cookidoo MCP server, source of the create/patch upload flow
+- [Xdev22/cookidoo-mcp](https://github.com/Xdev22/cookidoo-mcp) - discovered
+  the structured TTS and INGREDIENT annotations that make custom recipes look
+  like official ones
+
+## Features
+
+- `upload_recipe` - upload a recipe with structured ingredients and steps.
+  The LLM supplies semantics only (text, time, temperature, speed, reverse);
+  the server renders the German settings notation and computes all Cookidoo
+  annotations itself.
+- `list_custom_recipes` - list your custom recipes.
+- `get_custom_recipe` - fetch one custom recipe by id.
+- `delete_custom_recipe` - delete a custom recipe by id.
+- MCP prompt and resource with the full German Thermomix authoring guide,
+  plus compact server instructions delivered to every client on connect.
+
+## Requirements
+
+- Python 3.12 or newer
+- [uv](https://docs.astral.sh/uv/)
+- A Cookidoo account with an active subscription
+
+## Setup
+
+```bash
+uv sync
+cp .env.example .env
+```
+
+Then edit `.env` and fill in your Cookidoo credentials:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `COOKIDOO_EMAIL` | Cookidoo account email | required |
+| `COOKIDOO_PASSWORD` | Cookidoo account password | required |
+| `COOKIDOO_COUNTRY` | Country code | `de` |
+| `COOKIDOO_LANGUAGE` | Language code | `de-DE` |
+| `THERMOMIX_MODEL` | Device written to the recipe tools field | `TM7` |
+
+Locale examples:
+
+| Country | `COOKIDOO_COUNTRY` | `COOKIDOO_LANGUAGE` |
+| --- | --- | --- |
+| Germany | `de` | `de-DE` |
+| Austria | `at` | `de-AT` |
+
+## Running
+
+```bash
+uv run cookidoo-mcp
+```
+
+This starts the server with streamable HTTP transport on
+`http://127.0.0.1:8000/mcp`. Host and port are configurable via `MCP_HOST`
+and `MCP_PORT`.
+
+For clients that spawn the server as a subprocess, use stdio transport
+instead:
+
+```bash
+MCP_TRANSPORT=stdio uv run cookidoo-mcp
+```
+
+## Client configuration
+
+### Claude Code
+
+```bash
+claude mcp add --transport http cookidoo http://localhost:8000/mcp
+```
+
+### Claude Desktop
+
+Add the server to your `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "cookidoo": {
+      "type": "http",
+      "url": "http://localhost:8000/mcp"
+    }
+  }
+}
+```
+
+## Testing
+
+```bash
+uv run pytest
+```
+
+Unit and integration tests run offline against mocked HTTP. The end-to-end
+tests in `tests/test_e2e.py` talk to the live Cookidoo API and are skipped
+unless real credentials are present in `.env`.
+
+## Roadmap
+
+- Docker packaging for permanent deployment on a home server.
