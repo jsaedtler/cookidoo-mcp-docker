@@ -131,6 +131,15 @@ every other login is rejected after authentication. Without the GitHub
 variables the server runs unauthenticated as before - keep it LAN-only
 in that case.
 
+Note for IPv6-only connections (DS-Lite): the claude.ai connector
+infrastructure connects over IPv4, so an IPv6-only port release will
+never be reached. A simple way out is Tailscale Funnel: publish the
+container port on localhost only, run `tailscale funnel --bg <port>`,
+set `MCP_BASE_URL` (and the GitHub app URLs) to the resulting
+`https://<node>.<tailnet>.ts.net` address and drop the `MCP_SSL_*`
+variables - the funnel terminates TLS with an auto-renewing
+certificate.
+
 ## Testing
 
 ```bash
