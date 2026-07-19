@@ -22,6 +22,11 @@ class Settings:
     port: int
     ssl_certfile: str | None
     ssl_keyfile: str | None
+    github_client_id: str | None
+    github_client_secret: str | None
+    base_url: str | None
+    allowed_github_users: frozenset[str]
+    jwt_signing_key: str | None
 
 
 def load_settings() -> Settings:
@@ -40,6 +45,22 @@ def load_settings() -> Settings:
     ssl_keyfile = os.getenv("MCP_SSL_KEYFILE") or None
     if bool(ssl_certfile) != bool(ssl_keyfile):
         raise ValueError("MCP_SSL_CERTFILE and MCP_SSL_KEYFILE must be set together")
+    github_client_id = os.getenv("GITHUB_CLIENT_ID") or None
+    github_client_secret = os.getenv("GITHUB_CLIENT_SECRET") or None
+    base_url = os.getenv("MCP_BASE_URL") or None
+    allowed_github_users = frozenset(
+        user.strip().lower()
+        for user in os.getenv("ALLOWED_GITHUB_USERS", "").split(",")
+        if user.strip()
+    )
+    github_values = (github_client_id, github_client_secret, base_url)
+    if any(github_values) and not all(github_values):
+        raise ValueError(
+            "GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and MCP_BASE_URL must be set together"
+        )
+    if all(github_values) and not allowed_github_users:
+        # Without an allowlist any GitHub account could authorize.
+        raise ValueError("ALLOWED_GITHUB_USERS must not be empty when GitHub auth is enabled")
     return Settings(
         email=os.getenv("COOKIDOO_EMAIL", ""),
         password=os.getenv("COOKIDOO_PASSWORD", ""),
@@ -51,4 +72,9 @@ def load_settings() -> Settings:
         port=int(os.getenv("MCP_PORT", "8000")),
         ssl_certfile=ssl_certfile,
         ssl_keyfile=ssl_keyfile,
+        github_client_id=github_client_id,
+        github_client_secret=github_client_secret,
+        base_url=base_url,
+        allowed_github_users=allowed_github_users,
+        jwt_signing_key=os.getenv("MCP_JWT_SIGNING_KEY") or None,
     )

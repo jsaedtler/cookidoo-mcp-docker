@@ -2,6 +2,7 @@
 
 import dataclasses
 import logging
+import socket
 from contextlib import asynccontextmanager
 from datetime import date
 from functools import wraps
@@ -12,6 +13,7 @@ from cookidoo_api import CookidooAuthException, CookidooException
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
+from cookidoo_mcp.auth import GitHubUserAllowlist, build_auth
 from cookidoo_mcp.config import load_settings
 from cookidoo_mcp.cookidoo_client import CookidooClient
 from cookidoo_mcp.guidance import RECIPE_GUIDE, SERVER_INSTRUCTIONS
@@ -39,7 +41,12 @@ async def _lifespan(server: FastMCP):
         await close_client()
 
 
-mcp = FastMCP("cookidoo", instructions=SERVER_INSTRUCTIONS, lifespan=_lifespan)
+_startup_settings = load_settings()
+_auth = build_auth(_startup_settings)
+
+mcp = FastMCP("cookidoo", instructions=SERVER_INSTRUCTIONS, lifespan=_lifespan, auth=_auth)
+if _auth is not None:
+    mcp.add_middleware(GitHubUserAllowlist(_startup_settings.allowed_github_users))
 
 
 def set_client(client: CookidooClient | None) -> None:
@@ -263,25 +270,42 @@ def recipe_guide() -> str:
     return RECIPE_GUIDE
 
 
+def _bind_socket(host: str, port: int) -> socket.socket:
+    """Bind the listening socket ourselves.
+
+    asyncio forces IPV6_V6ONLY on AF_INET6 sockets, so letting uvicorn bind
+    "::" would silently drop all IPv4 connections. Docker with ip6tables
+    DNATs published ports to the container over both families, so the
+    socket must be dual-stack.
+    """
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    sock.bind((host, port))
+    return sock
+
+
 def main() -> None:
     """Run the server with transport settings from the environment."""
     settings = load_settings()
     if settings.transport != "http":
         mcp.run()
-    elif settings.ssl_certfile:
-        # Clients like Claude Desktop require https for remote MCP servers;
-        # terminate TLS directly in uvicorn with the mounted certificate.
-        import uvicorn
+        return
 
-        uvicorn.run(
-            mcp.http_app(),
-            host=settings.host,
-            port=settings.port,
-            ssl_certfile=settings.ssl_certfile,
-            ssl_keyfile=settings.ssl_keyfile,
-        )
-    else:
-        mcp.run(transport="http", host=settings.host, port=settings.port)
+    # Clients like Claude Desktop require https for remote MCP servers;
+    # terminate TLS directly in uvicorn with the mounted certificate.
+    import uvicorn
+
+    ssl_kwargs = {}
+    if settings.ssl_certfile:
+        ssl_kwargs = {
+            "ssl_certfile": settings.ssl_certfile,
+            "ssl_keyfile": settings.ssl_keyfile,
+        }
+    server = uvicorn.Server(uvicorn.Config(mcp.http_app(), **ssl_kwargs))
+    server.run(sockets=[_bind_socket(settings.host, settings.port)])
 
 
 if __name__ == "__main__":

@@ -106,6 +106,31 @@ Add the server to your `claude_desktop_config.json`:
 }
 ```
 
+## Public exposure and OAuth
+
+Connectors on claude.ai (web, mobile app, and the Claude Desktop
+connector dialog) are established from Anthropic servers, so LAN-only
+deployments are not reachable there. To use the server from those
+clients it must be exposed to the internet - and then it MUST be
+protected, otherwise anyone could use your Cookidoo account.
+
+The server supports GitHub OAuth via FastMCP:
+
+1. Register an OAuth app at https://github.com/settings/developers.
+   Homepage: your `MCP_BASE_URL`; callback URL:
+   `<MCP_BASE_URL>/auth/callback`.
+2. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `MCP_BASE_URL`,
+   `ALLOWED_GITHUB_USERS` (and ideally `MCP_JWT_SIGNING_KEY`) in the
+   `.env` file and restart the container.
+3. Forward the port on your router.
+4. Add the connector with your public `https://.../mcp` URL; Claude
+   redirects you through the GitHub login once per client.
+
+Only the GitHub accounts listed in `ALLOWED_GITHUB_USERS` are accepted;
+every other login is rejected after authentication. Without the GitHub
+variables the server runs unauthenticated as before - keep it LAN-only
+in that case.
+
 ## Testing
 
 ```bash

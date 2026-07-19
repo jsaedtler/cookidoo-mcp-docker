@@ -17,7 +17,19 @@ ENV_VARS = [
     "MCP_PORT",
     "MCP_SSL_CERTFILE",
     "MCP_SSL_KEYFILE",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "MCP_BASE_URL",
+    "ALLOWED_GITHUB_USERS",
+    "MCP_JWT_SIGNING_KEY",
 ]
+
+GITHUB_ENV = {
+    "GITHUB_CLIENT_ID": "id123",
+    "GITHUB_CLIENT_SECRET": "secret456",
+    "MCP_BASE_URL": "https://home.example.com:8443",
+    "ALLOWED_GITHUB_USERS": "Alice, bob",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +64,39 @@ def test_ssl_settings(monkeypatch):
 
 def test_ssl_certfile_without_keyfile_raises(monkeypatch):
     monkeypatch.setenv("MCP_SSL_CERTFILE", "/ssl/fullchain.pem")
+    with pytest.raises(ValueError):
+        config.load_settings()
+
+
+def test_github_auth_disabled_by_default():
+    settings = config.load_settings()
+    assert settings.github_client_id is None
+    assert settings.github_client_secret is None
+    assert settings.base_url is None
+    assert settings.allowed_github_users == frozenset()
+    assert settings.jwt_signing_key is None
+
+
+def test_github_auth_settings(monkeypatch):
+    for key, value in GITHUB_ENV.items():
+        monkeypatch.setenv(key, value)
+    settings = config.load_settings()
+    assert settings.github_client_id == "id123"
+    assert settings.github_client_secret == "secret456"
+    assert settings.base_url == "https://home.example.com:8443"
+    assert settings.allowed_github_users == frozenset({"alice", "bob"})
+
+
+def test_partial_github_config_raises(monkeypatch):
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "id123")
+    with pytest.raises(ValueError):
+        config.load_settings()
+
+
+def test_github_config_without_allowlist_raises(monkeypatch):
+    for key, value in GITHUB_ENV.items():
+        if key != "ALLOWED_GITHUB_USERS":
+            monkeypatch.setenv(key, value)
     with pytest.raises(ValueError):
         config.load_settings()
 

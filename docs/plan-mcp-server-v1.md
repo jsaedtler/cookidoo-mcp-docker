@@ -73,6 +73,8 @@ Ziel: Rezepte aus einer Claude- oder Gemini-Session als Custom-Rezept zum Thermo
 4. Rezeptsuche/-details, Einkaufsliste, Wochenplan.
 5. Docker-Packaging (uv-Image, host 0.0.0.0, Port per Env, linux/amd64) + Deployment auf dem Ubuntu-Server.
 
+6. OAuth (2026-07-19): GitHub-Login via FastMCP GitHubProvider (OAuth-Proxy mit DCR-Fassade, kompatibel mit claude.ai-Connectors) plus Allowlist-Middleware (ALLOWED_GITHUB_USERS, Pflicht wenn Auth aktiv - der Provider selbst wuerde jeden GitHub-Account akzeptieren). Nur aktiv wenn GITHUB_CLIENT_ID gesetzt. Hintergrund: claude.ai/Smartphone-Connectors verbinden aus Anthropics Cloud, brauchen also oeffentliche Erreichbarkeit (Router-Portforward durch Joerg) und damit zwingend Auth.
+
 Backlog (nach v1): import_recipe_from_url mit recipe-scrapers (200+ Rezeptseiten) nach Vorbild Xdev22 - passt gut, weil das LLM den gescrapten Text ohnehin besser in Thermomix-Schritte uebersetzt als deren Regex-Heuristik.
 
 ## Recherche-Quellen

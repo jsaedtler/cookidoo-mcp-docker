@@ -181,3 +181,26 @@ async def test_resource_returns_recipe_guide():
     async with Client(mcp) as client:
         contents = await client.read_resource("cookidoo://rezept-anleitung")
     assert contents[0].text == RECIPE_GUIDE
+
+
+class TestBindSocket:
+    def test_dual_stack_for_ipv6_wildcard(self):
+        import socket
+
+        sock = server._bind_socket("::", 0)
+        try:
+            assert sock.family == socket.AF_INET6
+            # 0 means dual-stack: IPv4-mapped connections are accepted too.
+            # asyncio would force this option to 1, silently dropping IPv4.
+            assert sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 0
+        finally:
+            sock.close()
+
+    def test_plain_ipv4(self):
+        import socket
+
+        sock = server._bind_socket("127.0.0.1", 0)
+        try:
+            assert sock.family == socket.AF_INET
+        finally:
+            sock.close()
