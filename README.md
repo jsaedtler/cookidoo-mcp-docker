@@ -116,6 +116,26 @@ Unit and integration tests run offline against mocked HTTP. The end-to-end
 tests in `tests/test_e2e.py` talk to the live Cookidoo API and are skipped
 unless real credentials are present in `.env`.
 
-## Roadmap
+## Docker
 
-- Docker packaging for permanent deployment on a home server.
+Build and run as a permanently running container (for example on a home
+server):
+
+```bash
+cp .env.example .env   # fill in your Cookidoo credentials
+docker compose up -d --build
+```
+
+The server then listens on `http://<host>:8000/mcp` (Streamable HTTP) for
+clients in your network. To change the port, adjust both sides of the
+`ports` mapping in `docker-compose.yml`.
+
+Notes:
+
+- Credentials are injected at runtime via `env_file`; the `.env` file is
+  never baked into the image (see `.dockerignore`).
+- The image runs as a non-root user and binds `0.0.0.0` inside the
+  container. It builds on both amd64 and arm64.
+- Typical deployment on a server: clone the repository, create `.env`,
+  run `docker compose up -d --build`. The `restart: unless-stopped`
+  policy brings the container back after reboots.

@@ -1,0 +1,10 @@
+services:
+  cookidoo-mcp:
+    build: .
+    image: cookidoo-mcp:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MCP_HOST: 0.0.0.0
+    ports:
+      - "8000:8000"

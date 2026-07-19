@@ -8,7 +8,9 @@ Ziel: Rezepte aus einer Claude- oder Gemini-Session als Custom-Rezept zum Thermo
 - 2026-07-19: Recherche abgeschlossen (Beispielprojekt, cookidoo-api, FastMCP v3). Ergebnisse unten eingearbeitet.
 - 2026-07-19: Zweites Referenzprojekt Xdev22/cookidoo-mcp ausgewertet (strukturierte Annotationen entdeckt), Design angepasst.
 - 2026-07-19: Planung freigegeben, TM7 bestaetigt. Umsetzung gestartet (M1-M4 lokal, E2E wartet auf Credentials).
-- 2026-07-19: M1-M4 lokal fertig implementiert (TDD-Workflow, 20 Agents): models/adapter/config/guidance/server, 51 Tests gruen, ruff clean. Adversariales Review fand 9 echte Defekte (u.a. falsche Rezept-URL, Zutaten-Matching ohne Wortgrenzen, fehlender Re-Login nach Session-Ablauf, Orphan-Rezept bei PATCH-Fehlschlag) - alle behoben. Ausstehend: E2E gegen echtes Konto (braucht .env), dann Docker (M5).
+- 2026-07-19: M1-M4 lokal fertig implementiert (TDD-Workflow, 20 Agents): models/adapter/config/guidance/server, 51 Tests gruen, ruff clean. Adversariales Review fand 9 echte Defekte (u.a. falsche Rezept-URL, Zutaten-Matching ohne Wortgrenzen, fehlender Re-Login nach Session-Ablauf, Orphan-Rezept bei PATCH-Fehlschlag) - alle behoben.
+- 2026-07-19: E2E gegen echtes Konto bestanden (de/de-DE). TTS-Speed-Enum live verifiziert, Modell korrigiert (soft/halbe Stufen/Turbo text-only), 58 Tests gruen. Commit ffe5d66.
+- 2026-07-19: M5 Docker fertig: Dockerfile (python:3.13-slim + uv, non-root, MCP_HOST=0.0.0.0), docker-compose.yml, .dockerignore. Container-Smoke-Test bestanden (10 Tools ueber HTTP, Live-Login aus dem Container, 17 Rezepte gelistet), amd64-Crossbuild verifiziert. Naechster Schritt: Deployment auf dem Ubuntu-Server (git clone, .env, docker compose up -d --build).
 
 ## Rechercheergebnisse (Kurzfassung)
 
