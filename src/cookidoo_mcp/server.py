@@ -266,10 +266,22 @@ def recipe_guide() -> str:
 def main() -> None:
     """Run the server with transport settings from the environment."""
     settings = load_settings()
-    if settings.transport == "http":
-        mcp.run(transport="http", host=settings.host, port=settings.port)
-    else:
+    if settings.transport != "http":
         mcp.run()
+    elif settings.ssl_certfile:
+        # Clients like Claude Desktop require https for remote MCP servers;
+        # terminate TLS directly in uvicorn with the mounted certificate.
+        import uvicorn
+
+        uvicorn.run(
+            mcp.http_app(),
+            host=settings.host,
+            port=settings.port,
+            ssl_certfile=settings.ssl_certfile,
+            ssl_keyfile=settings.ssl_keyfile,
+        )
+    else:
+        mcp.run(transport="http", host=settings.host, port=settings.port)
 
 
 if __name__ == "__main__":

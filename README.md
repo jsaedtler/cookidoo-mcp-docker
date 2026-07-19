@@ -133,7 +133,21 @@ sudo cp .env.example /docker/cookidoo-mcp/.env   # fill in your credentials
 
 `deploy/update-cookidoo-mcp.sh` stops and removes the old container,
 pulls the latest image and starts it again with `--restart=unless-stopped`.
-Re-run it any time to update.
+Re-run it any time to update. Adjust the `ENV_FILE`, `SSL_DIR` and `PORT`
+variables at the top of the script to your setup.
+
+### HTTPS
+
+Claude Desktop requires an https URL for remote MCP servers. The server
+terminates TLS itself when `MCP_SSL_CERTFILE` and `MCP_SSL_KEYFILE` are
+set; mount a certificate directory into the container (the deploy script
+does this via `SSL_DIR`). Any certificate you already have works, for
+example a Let's Encrypt certificate from another service on the same
+host. The hostname in the MCP URL must match the certificate, so with a
+certificate for `home.example.com` connect to
+`https://home.example.com:8443/mcp`. After a certificate renewal restart
+the container (`docker restart cookidoo-mcp`) so it picks up the new
+files.
 
 ### Build locally
 

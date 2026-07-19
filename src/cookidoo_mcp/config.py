@@ -20,6 +20,8 @@ class Settings:
     transport: str
     host: str
     port: int
+    ssl_certfile: str | None
+    ssl_keyfile: str | None
 
 
 def load_settings() -> Settings:
@@ -34,6 +36,10 @@ def load_settings() -> Settings:
         raise ValueError(
             f"MCP_TRANSPORT must be one of {ALLOWED_TRANSPORTS}, got {transport!r}"
         )
+    ssl_certfile = os.getenv("MCP_SSL_CERTFILE") or None
+    ssl_keyfile = os.getenv("MCP_SSL_KEYFILE") or None
+    if bool(ssl_certfile) != bool(ssl_keyfile):
+        raise ValueError("MCP_SSL_CERTFILE and MCP_SSL_KEYFILE must be set together")
     return Settings(
         email=os.getenv("COOKIDOO_EMAIL", ""),
         password=os.getenv("COOKIDOO_PASSWORD", ""),
@@ -43,4 +49,6 @@ def load_settings() -> Settings:
         transport=transport,
         host=os.getenv("MCP_HOST", "127.0.0.1"),
         port=int(os.getenv("MCP_PORT", "8000")),
+        ssl_certfile=ssl_certfile,
+        ssl_keyfile=ssl_keyfile,
     )

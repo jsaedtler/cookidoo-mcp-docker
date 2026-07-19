@@ -15,6 +15,8 @@ ENV_VARS = [
     "MCP_TRANSPORT",
     "MCP_HOST",
     "MCP_PORT",
+    "MCP_SSL_CERTFILE",
+    "MCP_SSL_KEYFILE",
 ]
 
 
@@ -36,6 +38,22 @@ def test_defaults():
     assert settings.transport == "http"
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
+    assert settings.ssl_certfile is None
+    assert settings.ssl_keyfile is None
+
+
+def test_ssl_settings(monkeypatch):
+    monkeypatch.setenv("MCP_SSL_CERTFILE", "/ssl/fullchain.pem")
+    monkeypatch.setenv("MCP_SSL_KEYFILE", "/ssl/privkey.pem")
+    settings = config.load_settings()
+    assert settings.ssl_certfile == "/ssl/fullchain.pem"
+    assert settings.ssl_keyfile == "/ssl/privkey.pem"
+
+
+def test_ssl_certfile_without_keyfile_raises(monkeypatch):
+    monkeypatch.setenv("MCP_SSL_CERTFILE", "/ssl/fullchain.pem")
+    with pytest.raises(ValueError):
+        config.load_settings()
 
 
 def test_env_overrides(monkeypatch):
