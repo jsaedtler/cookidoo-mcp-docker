@@ -55,7 +55,10 @@ temperature = 120, speed = 1, reverse = true.
   Deshalb im Schritt-Text denselben Namen wie in der Zutatenliste
   verwenden ("die Cashewkerne zugeben" zu Name "Cashewkerne").
   Qualifizierer in Klammern oder nach Komma ("Cashewkerne (natur)",
-  "Zwiebeln, gewuerfelt") ignoriert der Server dabei automatisch.
+  "Zwiebeln, gewuerfelt"), Alternativen ("Margarine oder Butter") und
+  zusammengesetzte Woerter ("Puddingpulver" im Text fuer
+  "Vanillepuddingpulver" in der Liste) versteht der Server dabei; jede
+  Zutat wird nur einmal pro Rezept verknuepft.
 
 ## 3. Richtwerte (offizielle Vorwerk-Referenz)
 

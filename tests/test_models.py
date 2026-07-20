@@ -213,6 +213,31 @@ class TestToInstruction:
         span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
         assert span == "Zwiebeln"
 
+    def test_ingredient_annotation_matches_oder_alternative(self):
+        margarine = Ingredient(
+            name="Margarine oder Butter, kalt, in Stücken", quantity="200", unit="g"
+        )
+        step = make_step(text="Die Margarine zugeben und verkneten.")
+        instruction = step.to_instruction([margarine])
+        annotations = instruction["annotations"]
+        assert len(annotations) == 1
+        pos = annotations[0]["position"]
+        span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
+        assert span == "Margarine"
+
+    def test_ingredient_annotation_matches_compound_word(self):
+        # German compounds: the list says "Vanillepuddingpulver", the step
+        # text just "Puddingpulver"; the suffix pass must still link them.
+        pudding = Ingredient(name="Vanillepuddingpulver", quantity="2", unit="Pck.")
+        step = make_step(text="Das Puddingpulver einrühren.")
+        instruction = step.to_instruction([pudding])
+        annotations = instruction["annotations"]
+        assert len(annotations) == 1
+        pos = annotations[0]["position"]
+        span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
+        assert span == "Puddingpulver"
+        assert annotations[0]["data"] == {"description": "2 Pck. Vanillepuddingpulver"}
+
     def test_ingredient_annotations_do_not_overlap(self):
         # Two qualified names sharing the same core must not both claim the
         # single occurrence in the text.
@@ -224,6 +249,29 @@ class TestToInstruction:
 
 
 class TestRecipePayload:
+    def test_duplicate_core_names_link_in_step_order(self):
+        # Baking recipes list "Zucker (fuer den Teig)" and "Zucker (fuer die
+        # Fuellung)" separately; each entry must link exactly once, in step
+        # order, instead of the first entry claiming every mention.
+        recipe = Recipe(
+            name="Kuchen",
+            ingredients=[
+                Ingredient(name="Zucker (für den Teig)", quantity="200", unit="g"),
+                Ingredient(name="Zucker (für die Füllung)", quantity="150", unit="g"),
+            ],
+            steps=[
+                RecipeStep(text="Zucker zum Teig geben."),
+                RecipeStep(text="Zucker in die Füllung rühren."),
+            ],
+        )
+        instructions = recipe.to_payload()["instructions"]
+        first = [a for a in instructions[0]["annotations"] if a["type"] == "INGREDIENT"]
+        second = [a for a in instructions[1]["annotations"] if a["type"] == "INGREDIENT"]
+        assert [a["data"]["description"] for a in first] == ["200 g Zucker (für den Teig)"]
+        assert [a["data"]["description"] for a in second] == [
+            "150 g Zucker (für die Füllung)"
+        ]
+
     def test_golden_payload(self):
         recipe = Recipe(
             name="Testbrot",

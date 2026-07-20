@@ -36,6 +36,24 @@ def _format_time(seconds: int) -> str:
     return f"{minutes} Min. {rest} Sek."
 
 
+def _core_name(name: str) -> str:
+    """Ingredient name without parenthetical or comma qualifiers."""
+    return re.sub(r"\s*\([^)]*\)", "", name).split(",")[0].strip()
+
+
+def _name_candidates(name: str) -> list[str]:
+    core = _core_name(name)
+    candidates = [name, core]
+    # "Margarine oder Butter" must link either alternative in the text.
+    candidates.extend(part.strip() for part in core.split(" oder "))
+    return [c for c in dict.fromkeys(candidates) if c]
+
+
+def _overlaps(span: tuple[int, int], claimed: list[tuple[int, int]]) -> bool:
+    start, end = span
+    return any(start < c_end and c_start < end for c_start, c_end in claimed)
+
+
 class Ingredient(BaseModel):
     name: str = Field(min_length=1)
     quantity: str | None = None
@@ -73,7 +91,11 @@ class RecipeStep(BaseModel):
         settings = self.settings_text()
         return f"{self.text} {settings}" if settings else self.text
 
-    def to_instruction(self, ingredients: list[Ingredient]) -> dict:
+    def to_instruction(
+        self,
+        ingredients: list[Ingredient],
+        used_ingredients: set[int] | None = None,
+    ) -> dict:
         annotations = []
         settings = self.settings_text()
         tts_data = self._tts_data()
@@ -87,7 +109,7 @@ class RecipeStep(BaseModel):
                     "data": tts_data,
                 }
             )
-        annotations.extend(self._ingredient_annotations(ingredients))
+        annotations.extend(self._ingredient_annotations(ingredients, used_ingredients))
         return {
             "type": "STEP",
             "text": self.full_text(),
@@ -111,45 +133,69 @@ class RecipeStep(BaseModel):
             data["temperature"] = {"value": value, "unit": "C"}
         return data
 
-    def _ingredient_annotations(self, ingredients: list[Ingredient]) -> list[dict]:
-        annotations = []
+    def _ingredient_annotations(
+        self, ingredients: list[Ingredient], used: set[int] | None = None
+    ) -> list[dict]:
+        # Each list entry links at most once per recipe (the shared `used`
+        # set), so "Zucker (fuer den Teig)" and "Zucker (fuer die Fuellung)"
+        # resolve to their own steps in step order instead of the first
+        # entry claiming every mention with the wrong quantity.
+        used = set() if used is None else used
         claimed: list[tuple[int, int]] = []
-        for ingredient in ingredients:
-            match = self._find_ingredient(ingredient.name, claimed)
-            if match is None:
+        spans: dict[int, tuple[int, int]] = {}
+        for index, ingredient in enumerate(ingredients):
+            if index in used:
                 continue
-            claimed.append(match)
-            offset, end = match
-            annotations.append(
-                {
-                    "type": "INGREDIENT",
-                    "position": {"offset": offset, "length": end - offset},
-                    # Write contract: description is a plain string; Cookidoo
-                    # enriches it into {text, annotations} on read.
-                    "data": {"description": ingredient.to_text()},
-                }
-            )
-        return annotations
+            span = self._find_exact(_name_candidates(ingredient.name), claimed)
+            if span is not None:
+                spans[index] = span
+                claimed.append(span)
+        # Second pass: German compounds ("Puddingpulver" in the text,
+        # "Vanillepuddingpulver" in the list) via word suffix matching. Runs
+        # only after every exact match has claimed its span, so a literal
+        # "Zucker" in the text is never stolen by "Vanillezucker".
+        for index, ingredient in enumerate(ingredients):
+            if index in used or index in spans:
+                continue
+            span = self._find_compound(_core_name(ingredient.name), claimed)
+            if span is not None:
+                spans[index] = span
+                claimed.append(span)
+        used.update(spans)
+        return [
+            {
+                "type": "INGREDIENT",
+                "position": {"offset": start, "length": end - start},
+                # Write contract: description is a plain string; Cookidoo
+                # enriches it into {text, annotations} on read.
+                "data": {"description": ingredients[index].to_text()},
+            }
+            for index, (start, end) in sorted(spans.items(), key=lambda kv: kv[1])
+        ]
 
-    def _find_ingredient(
-        self, name: str, claimed: list[tuple[int, int]]
+    def _find_exact(
+        self, candidates: list[str], claimed: list[tuple[int, int]]
     ) -> tuple[int, int] | None:
-        # Qualifiers like "(optional)" or ", gewuerfelt" rarely reappear in
-        # the step text, so the name stripped of them is tried as fallback.
-        core = re.sub(r"\s*\([^)]*\)", "", name).split(",")[0].strip()
-        for candidate in dict.fromkeys((name, core)):
-            if not candidate:
-                continue
+        for candidate in candidates:
             # Match on word boundaries only, so a short name like "Ei" does
             # not match inside unrelated words like "eine" or "einruehren".
             pattern = rf"(?<!\w){re.escape(candidate)}(?!\w)"
             for match in re.finditer(pattern, self.text, re.IGNORECASE):
-                overlaps = any(
-                    match.start() < end and start < match.end()
-                    for start, end in claimed
-                )
-                if not overlaps:
-                    return (match.start(), match.end())
+                if not _overlaps(match.span(), claimed):
+                    return match.span()
+        return None
+
+    def _find_compound(
+        self, core: str, claimed: list[tuple[int, int]]
+    ) -> tuple[int, int] | None:
+        core_lower = core.lower()
+        for match in re.finditer(r"\w+", self.text):
+            word = match.group().lower()
+            if word == core_lower or min(len(word), len(core_lower)) < 6:
+                continue
+            if word.endswith(core_lower) or core_lower.endswith(word):
+                if not _overlaps(match.span(), claimed):
+                    return match.span()
         return None
 
 
@@ -161,6 +207,13 @@ class Recipe(BaseModel):
     prep_time_minutes: int = Field(default=30, ge=1, le=1440)
     total_time_minutes: int = Field(default=60, ge=1, le=1440)
     hints: list[str] = Field(default_factory=list)
+
+    def _instructions(self) -> list[dict]:
+        used_ingredients: set[int] = set()
+        return [
+            step.to_instruction(self.ingredients, used_ingredients)
+            for step in self.steps
+        ]
 
     def to_payload(self, thermomix_model: str = "TM7") -> dict:
         return {
@@ -176,7 +229,7 @@ class Recipe(BaseModel):
                 {"type": "INGREDIENT", "text": ingredient.to_text()}
                 for ingredient in self.ingredients
             ],
-            "instructions": [step.to_instruction(self.ingredients) for step in self.steps],
+            "instructions": self._instructions(),
             "hints": "\n".join(self.hints),
             "workStatus": "PRIVATE",
             "recipeMetadata": {"requiresAnnotationsCheck": False},

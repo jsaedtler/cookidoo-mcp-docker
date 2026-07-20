@@ -146,3 +146,10 @@ Fakten aus dem Contract-Dokument:
   Objekt), Guidance erklaert die Verknuepfungsregel. Devices zeigen
   IngredientNotation inkl. Menge - verifiziert per Device-View-Vergleich
   mit einem Cookidoo-annotierten Referenzrezept.
+- 2026-07-20: Matcher erweitert nach Test am Mohn-Pudding-Kuchen: jede Zutat
+  verlinkt nur einmal pro Rezept in Schrittreihenfolge (loest doppelte Kerne
+  wie "Zucker (fuer den Teig)"/"Zucker (fuer die Fuellung)"), "X oder Y"-
+  Alternativen werden einzeln probiert, zweiter Durchgang matcht deutsche
+  Komposita ueber Wortendungen (min. 6 Zeichen, laeuft erst nach allen
+  exakten Matches). Dry-Run gegen beide Live-Rezepte: alle Zutaten verlinken
+  im richtigen Schritt.
