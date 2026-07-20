@@ -12,6 +12,8 @@ Ziel: Rezepte aus einer Claude- oder Gemini-Session als Custom-Rezept zum Thermo
 - 2026-07-19: E2E gegen echtes Konto bestanden (de/de-DE). TTS-Speed-Enum live verifiziert, Modell korrigiert (soft/halbe Stufen/Turbo text-only), 58 Tests gruen. Commit ffe5d66.
 - 2026-07-19: M5 Docker fertig: Dockerfile (python:3.13-slim + uv, non-root, MCP_HOST=0.0.0.0), docker-compose.yml, .dockerignore. Container-Smoke-Test bestanden (10 Tools ueber HTTP, Live-Login aus dem Container, 17 Rezepte gelistet), amd64-Crossbuild verifiziert.
 - 2026-07-19: Veroeffentlicht: Repo public unter github.com/jsaedtler/cookidoo-mcp-docker (MIT). GitHub Action baut bei jedem Push auf main ein Multi-Arch-Image und pusht ghcr.io/jsaedtler/cookidoo-mcp-docker:latest (anonym pullbar verifiziert). Deployment auf dem Ubuntu-Server: /docker/cookidoo-mcp/.env anlegen, deploy/update-cookidoo-mcp.sh ausfuehren.
+- 2026-07-20: Zwei Produktionsbugs nach dem ersten Live-Tag gefixt: (1) OAuth-Client-Registrierungen lagen nur im Speicher, jeder Neustart invalidierte verbundene Clients ("Client Not Registered") -> persistenter FileTreeStore via MCP_STATE_DIR + Volume. (2) FileTreeStore nutzte CIMD-Client-IDs (URLs) roh als Dateipfad -> 500 auf /authorize; Keys werden jetzt gehasht (AlwaysHashStrategy). Zusaetzlich cloudflared-DNS-Timeouts per eigener resolv.conf behoben.
+- 2026-07-20: PROJEKT LIVE: claude.ai-Connector (auch Smartphone) verbunden ueber https://cookidoo.joergfliegt.de/mcp, authentifizierte Tool-Aufrufe laufen, State persistent (10 Dateien im Store). Einziger offener Punkt: visuelle Verifikation der TTS-Annotationen in der Cookidoo-App/am TM7 beim ersten echten Rezept.
 
 ## Rechercheergebnisse (Kurzfassung)
 
