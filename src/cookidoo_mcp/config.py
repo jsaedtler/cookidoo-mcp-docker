@@ -27,6 +27,7 @@ class Settings:
     base_url: str | None
     allowed_github_users: frozenset[str]
     jwt_signing_key: str | None
+    state_dir: str | None
 
 
 def load_settings() -> Settings:
@@ -77,4 +78,5 @@ def load_settings() -> Settings:
         base_url=base_url,
         allowed_github_users=allowed_github_users,
         jwt_signing_key=os.getenv("MCP_JWT_SIGNING_KEY") or None,
+        state_dir=os.getenv("MCP_STATE_DIR") or None,
     )

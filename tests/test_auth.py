@@ -48,6 +48,19 @@ def test_build_auth_returns_provider():
     assert provider is not None
 
 
+def test_client_storage_none_without_state_dir():
+    assert auth_module.build_client_storage(make_settings()) is None
+
+
+def test_client_storage_uses_file_store(tmp_path):
+    # Client registrations must survive container restarts; an in-memory
+    # registry would break connected clients on every restart.
+    from key_value.aio.stores.filetree import FileTreeStore
+
+    settings = make_settings(state_dir=str(tmp_path))
+    assert isinstance(auth_module.build_client_storage(settings), FileTreeStore)
+
+
 async def _call(middleware, monkeypatch, login):
     monkeypatch.setattr(auth_module, "get_access_token", lambda: FakeToken(login))
     calls = []

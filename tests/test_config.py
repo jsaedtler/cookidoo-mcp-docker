@@ -68,6 +68,12 @@ def test_ssl_certfile_without_keyfile_raises(monkeypatch):
         config.load_settings()
 
 
+def test_state_dir(monkeypatch):
+    assert config.load_settings().state_dir is None
+    monkeypatch.setenv("MCP_STATE_DIR", "/state")
+    assert config.load_settings().state_dir == "/state"
+
+
 def test_github_auth_disabled_by_default():
     settings = config.load_settings()
     assert settings.github_client_id is None

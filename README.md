@@ -120,8 +120,10 @@ The server supports GitHub OAuth via FastMCP:
    Homepage: your `MCP_BASE_URL`; callback URL:
    `<MCP_BASE_URL>/auth/callback`.
 2. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `MCP_BASE_URL`,
-   `ALLOWED_GITHUB_USERS` (and ideally `MCP_JWT_SIGNING_KEY`) in the
-   `.env` file and restart the container.
+   `ALLOWED_GITHUB_USERS` (and ideally `MCP_JWT_SIGNING_KEY` plus
+   `MCP_STATE_DIR` for persistent client registrations - without it a
+   restart disconnects all authorized clients) in the `.env` file and
+   restart the container.
 3. Forward the port on your router.
 4. Add the connector with your public `https://.../mcp` URL; Claude
    redirects you through the GitHub login once per client.
