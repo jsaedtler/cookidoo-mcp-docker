@@ -50,6 +50,12 @@ temperature = 120, speed = 1, reverse = true.
 - Zutaten: pro Zutat genau ein Eintrag mit getrennten Feldern fuer Menge
   (`quantity`), Einheit (`unit`) und Name (`name`). Keine Mengen oder
   Einheiten in den Namen schreiben.
+- Der Server verknuepft Zutaten mit den Schritten (abhakbare Zutaten mit
+  Menge am Schritt), indem er den Zutatennamen im Schritt-Text sucht.
+  Deshalb im Schritt-Text denselben Namen wie in der Zutatenliste
+  verwenden ("die Cashewkerne zugeben" zu Name "Cashewkerne").
+  Qualifizierer in Klammern oder nach Komma ("Cashewkerne (natur)",
+  "Zwiebeln, gewuerfelt") ignoriert der Server dabei automatisch.
 
 ## 3. Richtwerte (offizielle Vorwerk-Referenz)
 

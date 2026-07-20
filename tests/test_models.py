@@ -166,9 +166,9 @@ class TestToInstruction:
         span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
         assert span.lower() == "mehl"
         assert pos["length"] == len("Mehl")
-        assert ingredient_annotations[0]["data"] == {
-            "description": {"text": "200 g Mehl", "annotations": []}
-        }
+        # Write contract (recipe-hug probes): description is a plain string,
+        # Cookidoo enriches it into {text, annotations} on read.
+        assert ingredient_annotations[0]["data"] == {"description": "200 g Mehl"}
 
     def test_ingredient_annotation_requires_word_boundaries(self):
         ei = Ingredient(name="Ei", quantity="1")
@@ -184,6 +184,43 @@ class TestToInstruction:
         pos = ingredient_annotations[0]["position"]
         span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
         assert span == "Ei"
+
+
+    def test_ingredient_annotation_strips_parenthetical_qualifier(self):
+        # LLMs qualify list entries ("(natur, ungeroestet)") but write the
+        # bare name in step texts; the bare name must still link.
+        cashews = Ingredient(
+            name="Cashewkerne (natur, ungeröstet)", quantity="100", unit="g"
+        )
+        step = make_step(text="Die Cashewkerne in den Mixtopf geben.")
+        instruction = step.to_instruction([cashews])
+        annotations = instruction["annotations"]
+        assert len(annotations) == 1
+        pos = annotations[0]["position"]
+        span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
+        assert span == "Cashewkerne"
+        assert annotations[0]["data"] == {
+            "description": "100 g Cashewkerne (natur, ungeröstet)"
+        }
+
+    def test_ingredient_annotation_strips_comma_qualifier(self):
+        onions = Ingredient(name="Zwiebeln, gewürfelt", quantity="2")
+        step = make_step(text="Die Zwiebeln glasig dünsten.")
+        instruction = step.to_instruction([onions])
+        annotations = instruction["annotations"]
+        assert len(annotations) == 1
+        pos = annotations[0]["position"]
+        span = instruction["text"][pos["offset"] : pos["offset"] + pos["length"]]
+        assert span == "Zwiebeln"
+
+    def test_ingredient_annotations_do_not_overlap(self):
+        # Two qualified names sharing the same core must not both claim the
+        # single occurrence in the text.
+        red = Ingredient(name="Paprika (rot)", quantity="1")
+        green = Ingredient(name="Paprika (grün)", quantity="1")
+        step = make_step(text="Die Paprika zugeben.")
+        instruction = step.to_instruction([red, green])
+        assert len(instruction["annotations"]) == 1
 
 
 class TestRecipePayload:
@@ -221,7 +258,7 @@ class TestRecipePayload:
                             "type": "INGREDIENT",
                             "position": {"offset": 4, "length": 4},
                             "data": {
-                                "description": {"text": "500 g Mehl", "annotations": []}
+                                "description": "500 g Mehl"
                             },
                         },
                     ],

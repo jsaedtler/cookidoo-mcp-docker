@@ -136,3 +136,13 @@ Fakten aus dem Contract-Dokument:
   (ohne neue Dependency, permissiver Fallback bei unparsebaren Headern) mit
   klarer Fehlermeldung vor jedem Netzwerk-Call; Minimum in Tool-Docstrings,
   Guidance und README dokumentiert.
+- 2026-07-20: Feedback Christina (Zutaten fehlen zum Abhaken am Schritt):
+  Live-Diagnose zeigte, dass INGREDIENT-Annotationen nur bei exaktem
+  Namens-Match entstehen - qualifizierte Zutatennamen ("Cashewkerne
+  (natur, ungeroestet)", "Olivenoel (optional)") matchten den blanken
+  Namen im Schritttext nicht. Fix: Matcher probiert zusaetzlich den Namen
+  ohne Klammer-/Komma-Qualifizierer (mit Ueberlappungsschutz), description
+  wird jetzt vertragskonform als String geschrieben (Lese-Form ist das
+  Objekt), Guidance erklaert die Verknuepfungsregel. Devices zeigen
+  IngredientNotation inkl. Menge - verifiziert per Device-View-Vergleich
+  mit einem Cookidoo-annotierten Referenzrezept.

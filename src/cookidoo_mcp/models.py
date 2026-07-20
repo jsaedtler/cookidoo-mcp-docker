@@ -113,21 +113,44 @@ class RecipeStep(BaseModel):
 
     def _ingredient_annotations(self, ingredients: list[Ingredient]) -> list[dict]:
         annotations = []
+        claimed: list[tuple[int, int]] = []
         for ingredient in ingredients:
-            # Match on word boundaries only, so a short name like "Ei" does
-            # not match inside unrelated words like "eine" or "einruehren".
-            pattern = rf"(?<!\w){re.escape(ingredient.name)}(?!\w)"
-            match = re.search(pattern, self.text, re.IGNORECASE)
+            match = self._find_ingredient(ingredient.name, claimed)
             if match is None:
                 continue
+            claimed.append(match)
+            offset, end = match
             annotations.append(
                 {
                     "type": "INGREDIENT",
-                    "position": {"offset": match.start(), "length": len(ingredient.name)},
-                    "data": {"description": {"text": ingredient.to_text(), "annotations": []}},
+                    "position": {"offset": offset, "length": end - offset},
+                    # Write contract: description is a plain string; Cookidoo
+                    # enriches it into {text, annotations} on read.
+                    "data": {"description": ingredient.to_text()},
                 }
             )
         return annotations
+
+    def _find_ingredient(
+        self, name: str, claimed: list[tuple[int, int]]
+    ) -> tuple[int, int] | None:
+        # Qualifiers like "(optional)" or ", gewuerfelt" rarely reappear in
+        # the step text, so the name stripped of them is tried as fallback.
+        core = re.sub(r"\s*\([^)]*\)", "", name).split(",")[0].strip()
+        for candidate in dict.fromkeys((name, core)):
+            if not candidate:
+                continue
+            # Match on word boundaries only, so a short name like "Ei" does
+            # not match inside unrelated words like "eine" or "einruehren".
+            pattern = rf"(?<!\w){re.escape(candidate)}(?!\w)"
+            for match in re.finditer(pattern, self.text, re.IGNORECASE):
+                overlaps = any(
+                    match.start() < end and start < match.end()
+                    for start, end in claimed
+                )
+                if not overlaps:
+                    return (match.start(), match.end())
+        return None
 
 
 class Recipe(BaseModel):
