@@ -33,8 +33,15 @@ Prior art this project builds on:
 - `list_custom_recipes` - list your custom recipes.
 - `get_custom_recipe` - fetch one custom recipe by id.
 - `delete_custom_recipe` - delete a custom recipe by id.
+- `get_recipe_details` - fetch any Cookidoo recipe by id.
+- `get_shopping_list`, `add_items_to_shopping_list`,
+  `add_recipe_to_shopping_list` - read and fill the shopping list.
+- `get_meal_plan`, `add_recipe_to_meal_plan` - read and fill the weekly
+  planner.
 - MCP prompt and resource with the full German Thermomix authoring guide,
   plus compact server instructions delivered to every client on connect.
+- Optional GitHub OAuth with a user allowlist and persistent client
+  registrations for safe public exposure.
 
 ## Requirements
 
@@ -124,7 +131,7 @@ The server supports GitHub OAuth via FastMCP:
    `MCP_STATE_DIR` for persistent client registrations - without it a
    restart disconnects all authorized clients) in the `.env` file and
    restart the container.
-3. Forward the port on your router.
+3. Make the server publicly reachable (see below).
 4. Add the connector with your public `https://.../mcp` URL; Claude
    redirects you through the GitHub login once per client.
 
@@ -133,14 +140,40 @@ every other login is rejected after authentication. Without the GitHub
 variables the server runs unauthenticated as before - keep it LAN-only
 in that case.
 
-Note for IPv6-only connections (DS-Lite): the claude.ai connector
-infrastructure connects over IPv4, so an IPv6-only port release will
-never be reached. A simple way out is Tailscale Funnel: publish the
-container port on localhost only, run `tailscale funnel --bg <port>`,
-set `MCP_BASE_URL` (and the GitHub app URLs) to the resulting
-`https://<node>.<tailnet>.ts.net` address and drop the `MCP_SSL_*`
-variables - the funnel terminates TLS with an auto-renewing
-certificate.
+### Recommended public exposure: Cloudflare Tunnel
+
+The battle-tested setup (and the one this project runs in production) is
+a Cloudflare Tunnel in front of a localhost-only server container:
+
+1. Put a domain on Cloudflare (free plan; only the nameservers change,
+   the registration stays where it is), create a tunnel under Zero Trust
+   -> Networks -> Tunnels, and map a public hostname such as
+   `cookidoo.example.com` to `http://localhost:8443`.
+2. Run the connector next to the server (same host):
+
+   ```bash
+   docker run -d --name cloudflared --network host \
+     --restart unless-stopped \
+     -e TUNNEL_TOKEN=<your tunnel token> \
+     cloudflare/cloudflared:latest tunnel run
+   ```
+
+3. Bind the server container to localhost only (the deploy script does
+   this), drop the `MCP_SSL_*` variables (Cloudflare terminates TLS with
+   auto-renewing certificates) and set `MCP_BASE_URL` and the GitHub app
+   URLs to the tunnel hostname.
+
+This needs no router port forwarding and works behind DS-Lite or CGNAT,
+because the tunnel connects outbound and Cloudflare provides a
+dual-stack edge - important since the claude.ai connector infrastructure
+connects over IPv4 only, so an IPv6-only port release is never reached.
+
+Known pitfall: Tailscale Funnel does NOT work as the public endpoint for
+claude.ai connectors. The funnel edge intermittently aborts TLS
+handshakes, and the multi-request OAuth flow of the connector broker
+gives up on the first failure, surfacing as "Couldn't reach the MCP
+server" with zero requests in your logs - even though curl and Claude
+Code work fine through the same funnel.
 
 ## Testing
 
@@ -169,21 +202,20 @@ sudo cp .env.example /docker/cookidoo-mcp/.env   # fill in your credentials
 
 `deploy/update-cookidoo-mcp.sh` stops and removes the old container,
 pulls the latest image and starts it again with `--restart=unless-stopped`.
-Re-run it any time to update. Adjust the `ENV_FILE`, `SSL_DIR` and `PORT`
-variables at the top of the script to your setup.
+Re-run it any time to update. Adjust the `ENV_FILE`, `SSL_DIR`,
+`STATE_DIR` and `PORT` variables at the top of the script to your setup.
 
-### HTTPS
+### HTTPS without a tunnel
 
-Claude Desktop requires an https URL for remote MCP servers. The server
-terminates TLS itself when `MCP_SSL_CERTFILE` and `MCP_SSL_KEYFILE` are
-set; mount a certificate directory into the container (the deploy script
-does this via `SSL_DIR`). Any certificate you already have works, for
-example a Let's Encrypt certificate from another service on the same
-host. The hostname in the MCP URL must match the certificate, so with a
-certificate for `home.example.com` connect to
-`https://home.example.com:8443/mcp`. After a certificate renewal restart
-the container (`docker restart cookidoo-mcp`) so it picks up the new
-files.
+When you do not use the Cloudflare Tunnel (for example LAN-only use with
+Claude Desktop, which requires an https URL), the server can terminate
+TLS itself: set `MCP_SSL_CERTFILE` and `MCP_SSL_KEYFILE` and mount a
+certificate directory into the container (the deploy script does this
+via `SSL_DIR`). Any certificate you already have works, for example a
+Let's Encrypt certificate from another service on the same host. The
+hostname in the MCP URL must match the certificate. After a certificate
+renewal restart the container (`docker restart cookidoo-mcp`) so it
+picks up the new files.
 
 ### Build locally
 
@@ -204,8 +236,7 @@ Notes:
   `ip6tables: true`, published ports are DNATed to the container's IPv6
   address, so a v4-only bind would time out for all IPv6 clients even
   though the port looks open on IPv4.
-- The image runs as a non-root user and binds `0.0.0.0` inside the
-  container. It builds on both amd64 and arm64.
+- The image runs as a non-root user and builds on both amd64 and arm64.
 - Typical deployment on a server: clone the repository, create `.env`,
   run `docker compose up -d --build`. The `restart: unless-stopped`
   policy brings the container back after reboots.
