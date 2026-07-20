@@ -61,6 +61,16 @@ def test_client_storage_uses_file_store(tmp_path):
     assert isinstance(auth_module.build_client_storage(settings), FileTreeStore)
 
 
+async def test_client_storage_handles_url_keys(tmp_path):
+    # CIMD client IDs are URLs; the raw key must not be used as a file
+    # path (slashes created missing directories and a 500 on /authorize).
+    store = auth_module.build_client_storage(make_settings(state_dir=str(tmp_path)))
+    key = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+    await store.put(key, {"client_name": "Claude"}, collection="mcp-oauth-proxy-clients")
+    value = await store.get(key, collection="mcp-oauth-proxy-clients")
+    assert value == {"client_name": "Claude"}
+
+
 async def _call(middleware, monkeypatch, login):
     monkeypatch.setattr(auth_module, "get_access_token", lambda: FakeToken(login))
     calls = []

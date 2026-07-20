@@ -25,9 +25,15 @@ def build_client_storage(settings: Settings):
     """
     if not settings.state_dir:
         return None
+    from key_value.aio._utils.sanitization import AlwaysHashStrategy
     from key_value.aio.stores.filetree import FileTreeStore
 
-    return FileTreeStore(data_directory=settings.state_dir)
+    # Keys are hashed because CIMD client IDs are URLs; used raw as file
+    # paths their slashes would point into nonexistent directories.
+    return FileTreeStore(
+        data_directory=settings.state_dir,
+        key_sanitization_strategy=AlwaysHashStrategy(),
+    )
 
 
 def build_auth(settings: Settings) -> GitHubProvider | None:
