@@ -39,6 +39,9 @@ CLOUDINARY_API_KEY = "993585863591145"
 CLOUDINARY_UPLOAD_PRESET = "prod-customer-recipe-signed"
 IMAGE_SOURCE = "uw"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+# Cloudinary rejects smaller images ("minimum pixel resolution for aws_rek
+# moderation", probed live 2026-07-20).
+MIN_IMAGE_DIMENSION = 80
 IMAGE_TRANSFORMATION = "t_web_rdp_recipe_584x480"
 IMAGE_DISPLAY_BASE_URL = "https://ugc.assets.tmecosys.com/image/upload"
 FULL_VIEW_ACCEPT = "application/vnd.vorwerk.customer-recipe.full+json"
@@ -55,6 +58,35 @@ def _detect_image_format(data: bytes) -> tuple[str, str]:
     if data.startswith(b"\x89PNG"):
         return "png", "image/png"
     raise ValueError("Unsupported image data: only JPEG and PNG are accepted")
+
+
+def _image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Best-effort (width, height) from PNG or JPEG headers.
+
+    Returns None when the header cannot be parsed; the upload then proceeds
+    and Cloudinary stays the authority on whether the image is acceptable.
+    """
+    if data.startswith(b"\x89PNG"):
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            return None
+        return (
+            int.from_bytes(data[16:20], "big"),
+            int.from_bytes(data[20:24], "big"),
+        )
+    offset = 2
+    while offset + 9 < len(data):
+        if data[offset] != 0xFF:
+            return None
+        marker = data[offset + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            offset += 2
+            continue
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height = int.from_bytes(data[offset + 5 : offset + 7], "big")
+            width = int.from_bytes(data[offset + 7 : offset + 9], "big")
+            return (width, height)
+        offset += 2 + int.from_bytes(data[offset + 2 : offset + 4], "big")
+    return None
 
 
 def _decode_base64_image(value: str) -> bytes:
@@ -341,6 +373,12 @@ class CookidooClient:
         else:
             data = _decode_base64_image(image_base64)
         extension, content_type = _detect_image_format(data)
+        dimensions = _image_dimensions(data)
+        if dimensions and min(dimensions) < MIN_IMAGE_DIMENSION:
+            raise ValueError(
+                f"Image is {dimensions[0]}x{dimensions[1]} pixels; Cookidoo "
+                f"requires at least {MIN_IMAGE_DIMENSION}x{MIN_IMAGE_DIMENSION}"
+            )
 
         timestamp = int(time.time())
         signature = await self._fetch_image_signature(timestamp)

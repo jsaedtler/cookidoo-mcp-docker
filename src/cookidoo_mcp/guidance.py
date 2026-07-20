@@ -81,6 +81,8 @@ temperature = 120, speed = 1, reverse = true.
 - `image_base64`: JPEG oder PNG, mit oder ohne data-URI-Praefix, maximal
   10 MB. Das Bild vor der Einbettung auf ca. 800px verkleinern
   (JPEG, Qualitaet ca. 70).
+- Mindestgroesse 80x80 Pixel - kleinere Bilder lehnt Cookidoo ab; beim
+  Verkleinern nicht unter diese Grenze gehen.
 - Ein Bildfehler bricht den Rezept-Upload nicht ab; das Ergebnis enthaelt
   dann eine `image_warning`.
 
@@ -109,9 +111,9 @@ Die wichtigsten Regeln:
   das Gefaess heisst "Mixtopf", nie "Thermomix".
 - Rezeptfoto optional: upload_recipe akzeptiert image_url (nur https) oder
   image_base64 (JPEG/PNG, max. 10 MB, genau eine Quelle; vorher auf ca.
-  800px verkleinern, JPEG Qualitaet ca. 70). Fuer bestehende Rezepte
-  set_recipe_image nutzen. Ein Bildfehler bricht den Upload nicht ab
-  (image_warning im Ergebnis).
+  800px verkleinern, JPEG Qualitaet ca. 70, mindestens 80x80 Pixel).
+  Fuer bestehende Rezepte set_recipe_image nutzen. Ein Bildfehler bricht
+  den Upload nicht ab (image_warning im Ergebnis).
 - Das fertige Rezept dem Benutzer zeigen und erst nach dessen
   ausdruecklicher Freigabe upload_recipe aufrufen.
 """

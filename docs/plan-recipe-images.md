@@ -132,3 +132,7 @@ Fakten aus dem Contract-Dokument:
   transkodiert PNG-Uploads serverseitig zu jpg; der e2e-Test erzeugt deshalb
   ein 100x100-PNG programmatisch (struct+zlib) und akzeptiert jede bekannte
   Bild-Extension im Ergebnis.
+- 2026-07-20: Nachtrag 80x80-Minimum: Dimensionscheck aus PNG/JPEG-Headern
+  (ohne neue Dependency, permissiver Fallback bei unparsebaren Headern) mit
+  klarer Fehlermeldung vor jedem Netzwerk-Call; Minimum in Tool-Docstrings,
+  Guidance und README dokumentiert.

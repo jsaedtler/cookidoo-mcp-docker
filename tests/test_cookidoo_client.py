@@ -7,6 +7,7 @@ HTTP calls are intercepted with aioresponses.
 
 import asyncio
 import base64
+import struct
 import textwrap
 from types import SimpleNamespace
 
@@ -28,6 +29,16 @@ CLOUDINARY_URL = "https://api-eu.cloudinary.com/v1_1/vorwerk-users-gc/image/uplo
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"fake-jpeg-body"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def png_with_size(width: int, height: int) -> bytes:
+    ihdr = struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"rest"
+
+
+def jpeg_with_size(width: int, height: int) -> bytes:
+    sof0 = b"\xff\xc0" + struct.pack(">H", 17) + b"\x08" + struct.pack(">HH", height, width)
+    return b"\xff\xd8" + sof0 + b"\x00" * 32
 
 
 class _CompatClientResponse(aiohttp.ClientResponse):
@@ -399,6 +410,30 @@ async def test_download_image_error_body_is_truncated(client):
             )
     assert "500" in str(excinfo.value)
     assert len(str(excinfo.value)) < 10_000
+
+
+async def test_set_recipe_image_rejects_too_small_png(client):
+    # Cloudinary rejects anything below 80x80 (aws_rek moderation); fail
+    # fast with a clear message before any network request is made.
+    image_base64 = base64.b64encode(png_with_size(79, 200)).decode()
+    with pytest.raises(ValueError, match="80x80"):
+        await client.set_recipe_image("r-1", image_base64=image_base64)
+
+
+async def test_set_recipe_image_rejects_too_small_jpeg(client):
+    image_base64 = base64.b64encode(jpeg_with_size(60, 60)).decode()
+    with pytest.raises(ValueError, match="80x80"):
+        await client.set_recipe_image("r-1", image_base64=image_base64)
+
+
+def test_image_dimensions_parses_headers_best_effort():
+    from cookidoo_mcp.cookidoo_client import _image_dimensions
+
+    assert _image_dimensions(png_with_size(100, 50)) == (100, 50)
+    assert _image_dimensions(jpeg_with_size(200, 120)) == (200, 120)
+    # Unparseable headers must not block the upload; Cloudinary decides.
+    assert _image_dimensions(PNG_BYTES) is None
+    assert _image_dimensions(JPEG_BYTES) is None
 
 
 async def test_set_recipe_image_rejects_non_image_download(client):

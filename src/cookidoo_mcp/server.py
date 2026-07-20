@@ -142,8 +142,9 @@ async def upload_recipe(
       der Zutatenliste mit getrennten Feldern quantity, unit und name.
     - Optional kann ein Rezeptfoto mitgegeben werden: image_url (https-URL,
       JPEG oder PNG) ODER image_base64 (Bild vorher auf ca. 800 px
-      Kantenlaenge verkleinern, JPEG mit Qualitaet ca. 70). Schlaegt nur das
-      Bild fehl, wird das Rezept trotzdem angelegt und die Antwort enthaelt
+      Kantenlaenge verkleinern, JPEG mit Qualitaet ca. 70; mindestens
+      80x80 Pixel, sonst lehnt Cookidoo es ab). Schlaegt nur das Bild fehl,
+      wird das Rezept trotzdem angelegt und die Antwort enthaelt
       image_warning.
     - Das fertige Rezept zuerst dem Benutzer vollstaendig anzeigen und erst
       nach dessen ausdruecklicher Freigabe hochladen.
@@ -203,6 +204,9 @@ async def set_recipe_image(
       "data:image/...;base64,"-Praefix (z. B. Foto aus einem PDF). Das Bild
       vor der Einbettung auf ca. 800 px Kantenlaenge verkleinern und als
       JPEG mit Qualitaet ca. 70 speichern, damit die Anfrage klein bleibt.
+
+    Das Bild muss mindestens 80x80 Pixel gross sein, sonst lehnt Cookidoo
+    es ab - beim Verkleinern also nicht unter diese Grenze gehen.
     """
     if (image_url is None) == (image_base64 is None):
         raise ToolError(

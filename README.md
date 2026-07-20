@@ -51,10 +51,11 @@ Prior art this project builds on:
 Custom recipes can carry a photo. Pass `image_url` or `image_base64`
 (exactly one source; base64 works with or without a data URI prefix) to
 `upload_recipe`, or call `set_recipe_image` for a recipe that already
-exists. JPEG and PNG are supported, up to 10 MB. URL images are downloaded
-by the server itself (https only), and Cookidoo re-hosts every image on
-its own CDN. Clients should downscale images to about 800px (JPEG, quality
-around 70) before embedding them as base64. An image failure does not
+exists. JPEG and PNG are supported, from 80x80 pixels (smaller images are
+rejected by Cookidoo) up to 10 MB. URL images are downloaded by the server
+itself (https only), and Cookidoo re-hosts every image on its own CDN.
+Clients should downscale images to about 800px (JPEG, quality around 70)
+before embedding them as base64. An image failure does not
 abort the recipe upload; the result then contains an `image_warning`
 instead.
 
