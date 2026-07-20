@@ -72,7 +72,19 @@ temperature = 120, speed = 1, reverse = true.
 - `prep_time_minutes`: aktive Arbeitszeit (schneiden, wiegen, einfuellen).
 - `total_time_minutes`: Gesamtzeit inklusive Koch-, Gar- und Ruhezeiten.
 
-## 5. Workflow
+## 5. Rezeptfoto (optional)
+
+- `upload_recipe` akzeptiert optional `image_url` oder `image_base64`
+  (genau eine Quelle). Fuer bestehende Rezepte gibt es das Tool
+  `set_recipe_image(recipe_id, ...)`.
+- `image_url`: nur https; der Server laedt das Bild selbst herunter.
+- `image_base64`: JPEG oder PNG, mit oder ohne data-URI-Praefix, maximal
+  10 MB. Das Bild vor der Einbettung auf ca. 800px verkleinern
+  (JPEG, Qualitaet ca. 70).
+- Ein Bildfehler bricht den Rezept-Upload nicht ab; das Ergebnis enthaelt
+  dann eine `image_warning`.
+
+## 6. Workflow
 
 1. Rezept nach diesen Regeln vollstaendig aufbauen (Zutaten, Schritte,
    Portionen, Zeiten, Hinweise).
@@ -95,6 +107,11 @@ Die wichtigsten Regeln:
   ("das Mehl", nicht "200 g Mehl"). Mengen nur in der Zutatenliste.
 - Schritte im Imperativ, mit Verb beginnend, eine Aktion pro Schritt;
   das Gefaess heisst "Mixtopf", nie "Thermomix".
+- Rezeptfoto optional: upload_recipe akzeptiert image_url (nur https) oder
+  image_base64 (JPEG/PNG, max. 10 MB, genau eine Quelle; vorher auf ca.
+  800px verkleinern, JPEG Qualitaet ca. 70). Fuer bestehende Rezepte
+  set_recipe_image nutzen. Ein Bildfehler bricht den Upload nicht ab
+  (image_warning im Ergebnis).
 - Das fertige Rezept dem Benutzer zeigen und erst nach dessen
   ausdruecklicher Freigabe upload_recipe aufrufen.
 """

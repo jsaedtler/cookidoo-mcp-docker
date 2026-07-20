@@ -6,6 +6,8 @@ HTTP calls are intercepted with aioresponses.
 """
 
 import asyncio
+import base64
+import textwrap
 from types import SimpleNamespace
 
 import aiohttp
@@ -20,6 +22,12 @@ BASE = "https://cookidoo.de"
 LANG = "de-DE"
 LOCALIZATION_URL = f"{BASE}/foundation/{LANG}"
 CREATED_RECIPES_URL = f"{BASE}/created-recipes/{LANG}"
+SIGNATURE_URL = f"{CREATED_RECIPES_URL}/image/signature"
+CLOUDINARY_URL = "https://api-eu.cloudinary.com/v1_1/vorwerk-users-gc/image/upload"
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"fake-jpeg-body"
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
 class _CompatClientResponse(aiohttp.ClientResponse):
@@ -70,6 +78,23 @@ async def client():
 def _request_kwargs(mock, method, url):
     """Return the list of kwargs of all recorded calls for method and url."""
     return [call.kwargs for call in mock.requests[(method, URL(url))]]
+
+
+def _form_fields(form: aiohttp.FormData) -> dict:
+    """Flatten aiohttp.FormData to name -> (type_options, headers, value)."""
+    return {
+        options["name"]: (options, headers, value)
+        for options, headers, value in form._fields
+    }
+
+
+@pytest.fixture
+def frozen_time(monkeypatch):
+    """Pin time.time inside the client module to a known value."""
+    monkeypatch.setattr(
+        "cookidoo_mcp.cookidoo_client.time", SimpleNamespace(time=lambda: 1700000000)
+    )
+    return 1700000000
 
 
 async def test_create_custom_recipe_happy_path(client, no_sleep):
@@ -208,3 +233,311 @@ async def test_invalidate_forces_fresh_login(monkeypatch):
     await c.invalidate()
     await c.ensure_login()
     assert calls == 2
+
+
+async def test_set_recipe_image_base64_happy_path(client, frozen_time):
+    image_base64 = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
+    with aioresponses() as m:
+        m.post(SIGNATURE_URL, payload={"signature": "sig-1"}, **COMPAT)
+        m.post(
+            CLOUDINARY_URL,
+            payload={"public_id": "prod/img/customer-recipe/abc", "format": "png"},
+            **COMPAT,
+        )
+        m.patch(f"{CREATED_RECIPES_URL}/r-1", status=200, **COMPAT)
+
+        result = await client.set_recipe_image("r-1", image_base64=image_base64)
+
+        sig_kwargs = _request_kwargs(m, "POST", SIGNATURE_URL)[0]
+        assert sig_kwargs["json"] == {"source": "uw", "timestamp": frozen_time}
+        assert sig_kwargs["headers"]["Authorization"] == "Bearer token-123"
+
+        fields = _form_fields(_request_kwargs(m, "POST", CLOUDINARY_URL)[0]["data"])
+        file_options, file_headers, file_value = fields["file"]
+        assert file_value == PNG_BYTES
+        assert file_options["filename"] == "recipe-image.png"
+        assert file_headers["Content-Type"] == "image/png"
+        assert fields["api_key"][2] == "993585863591145"
+        assert fields["timestamp"][2] == str(frozen_time)
+        assert fields["source"][2] == "uw"
+        assert fields["upload_preset"][2] == "prod-customer-recipe-signed"
+        assert fields["signature"][2] == "sig-1"
+
+        patch_kwargs = _request_kwargs(m, "PATCH", f"{CREATED_RECIPES_URL}/r-1")[0]
+        assert patch_kwargs["json"] == {
+            "image": "prod/img/customer-recipe/abc.png",
+            "isImageOwnedByUser": False,
+        }
+        assert patch_kwargs["headers"]["Authorization"] == "Bearer token-123"
+
+    assert result == {
+        "recipe_id": "r-1",
+        "image": "prod/img/customer-recipe/abc.png",
+        "image_display_url": (
+            "https://ugc.assets.tmecosys.com/image/upload/"
+            "t_web_rdp_recipe_584x480/prod/img/customer-recipe/abc.png"
+        ),
+    }
+
+
+async def test_set_recipe_image_url_happy_path(client, frozen_time):
+    image_url = "https://example.com/photo.jpg"
+    with aioresponses() as m:
+        m.get(image_url, body=JPEG_BYTES, **COMPAT)
+        m.post(SIGNATURE_URL, payload={"signature": "sig-2"}, **COMPAT)
+        m.post(
+            CLOUDINARY_URL,
+            payload={"public_id": "prod/img/customer-recipe/xyz", "format": "jpg"},
+            **COMPAT,
+        )
+        m.patch(f"{CREATED_RECIPES_URL}/r-2", status=204, **COMPAT)
+
+        result = await client.set_recipe_image("r-2", image_url=image_url)
+
+        # The download must not leak the Cookidoo auth headers to a foreign host.
+        download_kwargs = _request_kwargs(m, "GET", image_url)[0]
+        assert not (download_kwargs.get("headers") or {})
+
+        fields = _form_fields(_request_kwargs(m, "POST", CLOUDINARY_URL)[0]["data"])
+        file_options, file_headers, file_value = fields["file"]
+        assert file_value == JPEG_BYTES
+        assert file_options["filename"] == "recipe-image.jpg"
+        assert file_headers["Content-Type"] == "image/jpeg"
+
+    assert result["image"] == "prod/img/customer-recipe/xyz.jpg"
+    assert result["image_display_url"].endswith(
+        "/t_web_rdp_recipe_584x480/prod/img/customer-recipe/xyz.jpg"
+    )
+
+
+async def test_set_recipe_image_requires_exactly_one_source(client):
+    with pytest.raises(ValueError, match="exactly one"):
+        await client.set_recipe_image("r-1")
+    with pytest.raises(ValueError, match="exactly one"):
+        await client.set_recipe_image(
+            "r-1", image_url="https://example.com/a.jpg", image_base64="aGk="
+        )
+
+
+async def test_set_recipe_image_rejects_non_https_url(client):
+    with pytest.raises(ValueError, match="https"):
+        await client.set_recipe_image("r-1", image_url="http://example.com/a.jpg")
+
+
+async def test_download_image_rejects_redirect_to_http(client):
+    # aiohttp follows redirects across schemes by default; a downgrade to
+    # plain http must not bypass the https-only rule.
+    with aioresponses() as m:
+        m.get(
+            "https://short.example/x",
+            status=302,
+            headers={"Location": "http://internal.example/a.jpg"},
+            **COMPAT,
+        )
+        m.get("http://internal.example/a.jpg", body=JPEG_BYTES, **COMPAT)
+        with pytest.raises(ValueError, match="https"):
+            await client.set_recipe_image("r-1", image_url="https://short.example/x")
+
+
+async def test_download_image_follows_https_redirects(client, frozen_time):
+    # Legitimate https-to-https redirects (CDNs, shortlinks) keep working.
+    with aioresponses() as m:
+        m.get(
+            "https://short.example/y",
+            status=302,
+            headers={"Location": "https://cdn.example/b.jpg"},
+            **COMPAT,
+        )
+        m.get("https://cdn.example/b.jpg", body=JPEG_BYTES, **COMPAT)
+        m.post(SIGNATURE_URL, payload={"signature": "sig-5"}, **COMPAT)
+        m.post(
+            CLOUDINARY_URL,
+            payload={"public_id": "prod/img/customer-recipe/red", "format": "jpg"},
+            **COMPAT,
+        )
+        m.patch(f"{CREATED_RECIPES_URL}/r-1", status=204, **COMPAT)
+
+        result = await client.set_recipe_image("r-1", image_url="https://short.example/y")
+
+    assert result["image"] == "prod/img/customer-recipe/red.jpg"
+
+
+async def test_download_image_401_is_not_a_cookidoo_auth_error(client):
+    # A 401 from the foreign image host says nothing about the Cookidoo
+    # session; it must not trigger the invalidate-and-relogin path.
+    with aioresponses() as m:
+        m.get("https://example.com/protected.jpg", status=401, body="denied", **COMPAT)
+        with pytest.raises(RuntimeError) as excinfo:
+            await client.set_recipe_image(
+                "r-1", image_url="https://example.com/protected.jpg"
+            )
+    assert "401" in str(excinfo.value)
+    assert not isinstance(excinfo.value, CookidooAuthException)
+
+
+async def test_cloudinary_401_is_not_a_cookidoo_auth_error(client, frozen_time):
+    image_base64 = base64.b64encode(PNG_BYTES).decode()
+    with aioresponses() as m:
+        m.post(SIGNATURE_URL, payload={"signature": "sig-4"}, **COMPAT)
+        m.post(CLOUDINARY_URL, status=401, body="bad api key", **COMPAT)
+        with pytest.raises(RuntimeError) as excinfo:
+            await client.set_recipe_image("r-1", image_base64=image_base64)
+    assert "401" in str(excinfo.value)
+    assert not isinstance(excinfo.value, CookidooAuthException)
+
+
+async def test_download_image_error_body_is_truncated(client):
+    # The error body comes from an untrusted host and must be read bounded,
+    # not buffered in full and embedded verbatim into the exception.
+    with aioresponses() as m:
+        m.get(
+            "https://example.com/broken.jpg", status=500, body=b"x" * 100_000, **COMPAT
+        )
+        with pytest.raises(RuntimeError) as excinfo:
+            await client.set_recipe_image(
+                "r-1", image_url="https://example.com/broken.jpg"
+            )
+    assert "500" in str(excinfo.value)
+    assert len(str(excinfo.value)) < 10_000
+
+
+async def test_set_recipe_image_rejects_non_image_download(client):
+    with aioresponses() as m:
+        m.get("https://example.com/page", body=b"<html>not an image</html>", **COMPAT)
+        with pytest.raises(ValueError, match="JPEG"):
+            await client.set_recipe_image("r-1", image_url="https://example.com/page")
+
+
+async def test_set_recipe_image_rejects_oversized_download(client, monkeypatch):
+    # A real 10 MB body breaks aioresponses' fake flow control, so the cap is
+    # lowered instead; the abort-while-reading logic stays the code under test.
+    monkeypatch.setattr("cookidoo_mcp.cookidoo_client.MAX_IMAGE_BYTES", 1024)
+    big = b"\xff\xd8\xff" + b"\x00" * 2048
+    with aioresponses() as m:
+        m.get("https://example.com/big.jpg", body=big, **COMPAT)
+        with pytest.raises(ValueError, match="maximum"):
+            await client.set_recipe_image("r-1", image_url="https://example.com/big.jpg")
+
+
+async def test_set_recipe_image_rejects_oversized_base64(client):
+    big = base64.b64encode(b"\x89PNG" + b"\x00" * MAX_IMAGE_BYTES).decode()
+    with pytest.raises(ValueError, match="maximum"):
+        await client.set_recipe_image("r-1", image_base64=big)
+
+
+async def test_oversized_base64_is_rejected_before_decoding(client, monkeypatch):
+    # The size guard must fire before the payload is copied and decoded,
+    # otherwise an oversized request still allocates hundreds of megabytes.
+    def fail_decode(*_args, **_kwargs):
+        raise AssertionError("b64decode must not run for oversized payloads")
+
+    monkeypatch.setattr(base64, "b64decode", fail_decode)
+    payload = "A" * (MAX_IMAGE_BYTES * 3 // 2 + 1)
+    with pytest.raises(ValueError, match="maximum"):
+        await client.set_recipe_image("r-1", image_base64=payload)
+
+
+async def test_set_recipe_image_accepts_wrapped_base64(client, frozen_time):
+    # LLM clients tend to wrap long base64 strings in newlines; the decoder
+    # must tolerate embedded whitespace.
+    wrapped = "\n".join(textwrap.wrap(base64.b64encode(PNG_BYTES).decode(), 8))
+    with aioresponses() as m:
+        m.post(SIGNATURE_URL, payload={"signature": "sig-6"}, **COMPAT)
+        m.post(
+            CLOUDINARY_URL,
+            payload={"public_id": "prod/img/customer-recipe/wrap", "format": "png"},
+            **COMPAT,
+        )
+        m.patch(f"{CREATED_RECIPES_URL}/r-1", status=200, **COMPAT)
+
+        result = await client.set_recipe_image("r-1", image_base64=wrapped)
+
+        fields = _form_fields(_request_kwargs(m, "POST", CLOUDINARY_URL)[0]["data"])
+        assert fields["file"][2] == PNG_BYTES
+    assert result["image"] == "prod/img/customer-recipe/wrap.png"
+
+
+async def test_set_recipe_image_rejects_invalid_base64(client):
+    with pytest.raises(ValueError, match="base64"):
+        await client.set_recipe_image("r-1", image_base64="definitely!!not$$base64")
+
+
+async def test_set_recipe_image_rejects_unknown_format(client):
+    gif = base64.b64encode(b"GIF89a" + b"\x00" * 16).decode()
+    with pytest.raises(ValueError, match="JPEG"):
+        await client.set_recipe_image("r-1", image_base64=gif)
+
+
+async def test_set_recipe_image_fails_without_signature(client, frozen_time):
+    image_base64 = base64.b64encode(PNG_BYTES).decode()
+    with aioresponses() as m:
+        m.post(SIGNATURE_URL, payload={"unexpected": True}, **COMPAT)
+        with pytest.raises(RuntimeError, match="signature"):
+            await client.set_recipe_image("r-1", image_base64=image_base64)
+
+
+async def test_set_recipe_image_cloudinary_error(client, frozen_time):
+    image_base64 = base64.b64encode(PNG_BYTES).decode()
+    with aioresponses() as m:
+        m.post(SIGNATURE_URL, payload={"signature": "sig-3"}, **COMPAT)
+        m.post(CLOUDINARY_URL, status=400, body="Invalid Signature", **COMPAT)
+        with pytest.raises(RuntimeError, match="Invalid Signature"):
+            await client.set_recipe_image("r-1", image_base64=image_base64)
+
+
+async def test_get_custom_recipe_uses_full_view_and_fills_transformation(client):
+    body = {
+        "recipeId": "r-7",
+        "recipeContent": {
+            "name": "Gulasch",
+            "instructions": [
+                {"text": "Ruehren.", "annotations": [{"type": "TTS", "data": {}}]}
+            ],
+        },
+        "image": (
+            "https://ugc.assets.tmecosys.com/image/upload/{transformation}"
+            "/prod/img/customer-recipe/x.jpg"
+        ),
+        "descriptiveAssets": [
+            {
+                "square": (
+                    "https://ugc.assets.tmecosys.com/image/upload/{transformation}"
+                    "/prod/img/customer-recipe/x.jpg"
+                )
+            }
+        ],
+    }
+    with aioresponses() as m:
+        m.get(f"{CREATED_RECIPES_URL}/r-7", payload=body, **COMPAT)
+
+        result = await client.get_custom_recipe("r-7")
+
+        get_kwargs = _request_kwargs(m, "GET", f"{CREATED_RECIPES_URL}/r-7")[0]
+        assert (
+            get_kwargs["headers"]["Accept"]
+            == "application/vnd.vorwerk.customer-recipe.full+json"
+        )
+        assert get_kwargs["headers"]["Authorization"] == "Bearer token-123"
+
+    expected_url = (
+        "https://ugc.assets.tmecosys.com/image/upload/t_web_rdp_recipe_584x480"
+        "/prod/img/customer-recipe/x.jpg"
+    )
+    assert result["image"] == expected_url
+    assert result["descriptiveAssets"][0]["square"] == expected_url
+    # Annotations from the full view stay untouched.
+    assert result["recipeContent"]["instructions"][0]["annotations"][0]["type"] == "TTS"
+
+
+async def test_get_device_recipe_returns_raw_dict(client):
+    body = {"PromptDetails": {"Prompts": [{"Type": "CustomerAnnotations"}]}}
+    device_url = f"{CREATED_RECIPES_URL}/device/recipes/r-8"
+    with aioresponses() as m:
+        m.get(device_url, payload=body, **COMPAT)
+
+        result = await client.get_device_recipe("r-8")
+
+        get_kwargs = _request_kwargs(m, "GET", device_url)[0]
+        assert get_kwargs["headers"]["Authorization"] == "Bearer token-123"
+
+    assert result == body

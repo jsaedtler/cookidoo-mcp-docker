@@ -123,6 +123,8 @@ async def upload_recipe(
     prep_time_minutes: int = 30,
     total_time_minutes: int = 60,
     hints: list[str] | None = None,
+    image_url: str | None = None,
+    image_base64: str | None = None,
 ) -> dict:
     """Laedt ein Custom-Rezept fuer den Thermomix nach Cookidoo hoch.
 
@@ -138,9 +140,18 @@ async def upload_recipe(
     - Zutatenmengen NIEMALS im Schritt-Text wiederholen; Artikel verwenden
       ("das Mehl zugeben", nicht "200 g Mehl zugeben"). Mengen stehen nur in
       der Zutatenliste mit getrennten Feldern quantity, unit und name.
+    - Optional kann ein Rezeptfoto mitgegeben werden: image_url (https-URL,
+      JPEG oder PNG) ODER image_base64 (Bild vorher auf ca. 800 px
+      Kantenlaenge verkleinern, JPEG mit Qualitaet ca. 70). Schlaegt nur das
+      Bild fehl, wird das Rezept trotzdem angelegt und die Antwort enthaelt
+      image_warning.
     - Das fertige Rezept zuerst dem Benutzer vollstaendig anzeigen und erst
       nach dessen ausdruecklicher Freigabe hochladen.
     """
+    if image_url is not None and image_base64 is not None:
+        raise ToolError(
+            "Nur eine Bildquelle angeben: entweder image_url oder image_base64."
+        )
     client = await get_client()
     settings = load_settings()
     recipe = Recipe(
@@ -153,7 +164,54 @@ async def upload_recipe(
         hints=hints or [],
     )
     payload = recipe.to_payload(settings.thermomix_model)
-    return await client.create_custom_recipe(name, payload)
+    result = await client.create_custom_recipe(name, payload)
+    if image_url is not None or image_base64 is not None:
+        # A failing image must not fail the whole upload: the recipe exists
+        # already, so the error is reported as a warning instead.
+        try:
+            image_result = await client.set_recipe_image(
+                result["recipe_id"], image_url=image_url, image_base64=image_base64
+            )
+            result["image"] = image_result["image"]
+            result["image_display_url"] = image_result["image_display_url"]
+        except Exception as exc:
+            logger.warning(
+                "Recipe %s created, but setting the image failed",
+                result["recipe_id"],
+                exc_info=True,
+            )
+            result["image_warning"] = (
+                f"Das Rezept wurde angelegt, aber das Bild konnte nicht "
+                f"gesetzt werden: {exc}"
+            )
+    return result
+
+
+@mcp.tool()
+@_tool_errors
+async def set_recipe_image(
+    recipe_id: str,
+    image_url: str | None = None,
+    image_base64: str | None = None,
+) -> dict:
+    """Setzt oder ersetzt das Foto eines eigenen Custom-Rezepts.
+
+    Genau eine Bildquelle angeben:
+    - image_url: https-URL eines JPEG- oder PNG-Bilds (maximal 10 MB); der
+      Server laedt das Bild selbst herunter.
+    - image_base64: Bilddaten als Base64, optional mit
+      "data:image/...;base64,"-Praefix (z. B. Foto aus einem PDF). Das Bild
+      vor der Einbettung auf ca. 800 px Kantenlaenge verkleinern und als
+      JPEG mit Qualitaet ca. 70 speichern, damit die Anfrage klein bleibt.
+    """
+    if (image_url is None) == (image_base64 is None):
+        raise ToolError(
+            "Genau eine Bildquelle angeben: entweder image_url oder image_base64."
+        )
+    client = await get_client()
+    return await client.set_recipe_image(
+        recipe_id, image_url=image_url, image_base64=image_base64
+    )
 
 
 @mcp.tool()
@@ -167,9 +225,9 @@ async def list_custom_recipes() -> list[dict]:
 @mcp.tool()
 @_tool_errors
 async def get_custom_recipe(recipe_id: str) -> dict:
-    """Liest ein eigenes Custom-Rezept mit Zutaten und Schritten."""
+    """Liest ein eigenes Custom-Rezept mit Zutaten, Schritten und Annotationen."""
     client = await get_client()
-    return _asdict(await client.api.get_custom_recipe(recipe_id))
+    return await client.get_custom_recipe(recipe_id)
 
 
 @mcp.tool()

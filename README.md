@@ -29,7 +29,10 @@ Prior art this project builds on:
 - `upload_recipe` - upload a recipe with structured ingredients and steps.
   The LLM supplies semantics only (text, time, temperature, speed, reverse);
   the server renders the German settings notation and computes all Cookidoo
-  annotations itself.
+  annotations itself. Optional `image_url`/`image_base64` parameters attach
+  a photo in the same call.
+- `set_recipe_image` - set or replace the photo of an existing custom
+  recipe, from an https URL or base64 data.
 - `list_custom_recipes` - list your custom recipes.
 - `get_custom_recipe` - fetch one custom recipe by id.
 - `delete_custom_recipe` - delete a custom recipe by id.
@@ -42,6 +45,18 @@ Prior art this project builds on:
   plus compact server instructions delivered to every client on connect.
 - Optional GitHub OAuth with a user allowlist and persistent client
   registrations for safe public exposure.
+
+### Recipe images
+
+Custom recipes can carry a photo. Pass `image_url` or `image_base64`
+(exactly one source; base64 works with or without a data URI prefix) to
+`upload_recipe`, or call `set_recipe_image` for a recipe that already
+exists. JPEG and PNG are supported, up to 10 MB. URL images are downloaded
+by the server itself (https only), and Cookidoo re-hosts every image on
+its own CDN. Clients should downscale images to about 800px (JPEG, quality
+around 70) before embedding them as base64. An image failure does not
+abort the recipe upload; the result then contains an `image_warning`
+instead.
 
 ## Requirements
 

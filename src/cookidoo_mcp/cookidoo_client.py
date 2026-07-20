@@ -11,7 +11,9 @@ available it is additionally sent as an Authorization header.
 """
 
 import asyncio
+import base64
 import logging
+import time
 from typing import Any, NoReturn
 from urllib.parse import urlparse
 
@@ -28,6 +30,86 @@ from cookidoo_api import (
 logger = logging.getLogger(__name__)
 
 PROPAGATION_DELAY_SECONDS = 3
+
+# Image upload flow (reverse-engineered, see docs/plan-recipe-images.md).
+# api_key and upload_preset are publicly visible in the Cookidoo browser
+# widget; they are not secrets.
+CLOUDINARY_UPLOAD_URL = "https://api-eu.cloudinary.com/v1_1/vorwerk-users-gc/image/upload"
+CLOUDINARY_API_KEY = "993585863591145"
+CLOUDINARY_UPLOAD_PRESET = "prod-customer-recipe-signed"
+IMAGE_SOURCE = "uw"
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+IMAGE_TRANSFORMATION = "t_web_rdp_recipe_584x480"
+IMAGE_DISPLAY_BASE_URL = "https://ugc.assets.tmecosys.com/image/upload"
+FULL_VIEW_ACCEPT = "application/vnd.vorwerk.customer-recipe.full+json"
+
+
+def _detect_image_format(data: bytes) -> tuple[str, str]:
+    """Return (file extension, content type) from magic bytes.
+
+    Format detection relies on magic bytes only; declared content types and
+    file names from foreign sources are not trusted.
+    """
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg", "image/jpeg"
+    if data.startswith(b"\x89PNG"):
+        return "png", "image/png"
+    raise ValueError("Unsupported image data: only JPEG and PNG are accepted")
+
+
+def _decode_base64_image(value: str) -> bytes:
+    """Decode base64 image data, tolerating a data:image/...;base64, prefix."""
+    payload = value.strip()
+    if payload.startswith("data:"):
+        _, _, payload = payload.partition(",")
+    # DoS guard: refuse oversized payloads before the whitespace join and
+    # the decode below each allocate a full copy. The bound is generous
+    # (encoded size is 4/3 of the decoded size plus line-wrap whitespace);
+    # the exact limit is enforced on the decoded bytes further down.
+    if len(payload) > MAX_IMAGE_BYTES * 3 // 2:
+        raise ValueError(
+            f"image_base64 has {len(payload)} characters, exceeding the "
+            f"maximum image size of {MAX_IMAGE_BYTES} bytes"
+        )
+    # LLM clients tend to wrap long base64 strings; whitespace is harmless.
+    payload = "".join(payload.split())
+    try:
+        data = base64.b64decode(payload, validate=True)
+    except ValueError as exc:  # binascii.Error is a ValueError subclass
+        raise ValueError(f"image_base64 is not valid base64: {exc}") from exc
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError(
+            f"Decoded image has {len(data)} bytes, "
+            f"exceeding the maximum of {MAX_IMAGE_BYTES} bytes"
+        )
+    return data
+
+
+def _fill_transformation(value: Any) -> Any:
+    """Replace the literal {transformation} placeholder in CDN image URLs.
+
+    The full-view read model returns image URLs like
+    https://ugc.assets.tmecosys.com/image/upload/{transformation}/... where
+    the client is expected to pick a transformation itself.
+    """
+    if isinstance(value, str):
+        return value.replace("{transformation}", IMAGE_TRANSFORMATION)
+    if isinstance(value, list):
+        return [_fill_transformation(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _fill_transformation(item) for key, item in value.items()}
+    return value
+
+
+async def _read_error_snippet(resp: aiohttp.ClientResponse) -> str:
+    """Read at most 4 KiB of an error body.
+
+    Used for responses from foreign hosts (image downloads, Cloudinary),
+    whose error bodies are untrusted and must not be buffered in full or
+    embedded verbatim into exception messages.
+    """
+    raw = await resp.content.read(4096)
+    return raw.decode(errors="replace")
 
 
 def _parse_total_time(value: Any) -> int | None:
@@ -164,7 +246,10 @@ class CookidooClient:
         return {"recipe_id": recipe_id, "url": self._recipe_url(recipe_id)}
 
     def _raise_for_status(self, action: str, status: int, text: str) -> NoReturn:
-        """Raise for a failed raw request; 401 means the session has expired."""
+        """Raise for a failed raw request against an authenticated Cookidoo
+        endpoint; there a 401 means the session has expired. Never use this
+        for foreign hosts (image downloads, Cloudinary), whose 401 says
+        nothing about the Cookidoo session."""
         message = f"{action} failed with status {status}: {text}"
         if status == 401:
             raise CookidooAuthException(message)
@@ -196,6 +281,188 @@ class CookidooClient:
         if not isinstance(items, list):
             items = []
         return [self._normalize_custom_recipe(item) for item in items]
+
+    async def get_custom_recipe(self, recipe_id: str) -> dict:
+        """Read a custom recipe in the full view, including annotations.
+
+        The plain GET only returns a simplified schema.org view; the vendor
+        Accept header switches to the complete document.
+        """
+        url = f"{self._base_url}/created-recipes/{self.localization.language}/{recipe_id}"
+        headers = self._headers()
+        headers["Accept"] = FULL_VIEW_ACCEPT
+        async with self._session.get(url, headers=headers) as resp:
+            if resp.status != 200:
+                self._raise_for_status(
+                    f"Reading custom recipe {recipe_id}", resp.status, await resp.text()
+                )
+            # The response content type is the vendor type, not application/json.
+            body = await resp.json(content_type=None)
+        return _fill_transformation(body)
+
+    async def get_device_recipe(self, recipe_id: str) -> dict:
+        """Read the device view of a custom recipe, as the TM7 receives it.
+
+        Used by e2e tests as the oracle that TTS annotations survived the
+        upload (Type CustomerAnnotations vs degraded CustomerText).
+        """
+        url = (
+            f"{self._base_url}/created-recipes/{self.localization.language}"
+            f"/device/recipes/{recipe_id}"
+        )
+        async with self._session.get(url, headers=self._headers()) as resp:
+            if resp.status != 200:
+                self._raise_for_status(
+                    f"Reading device recipe {recipe_id}", resp.status, await resp.text()
+                )
+            return await resp.json(content_type=None)
+
+    async def set_recipe_image(
+        self,
+        recipe_id: str,
+        *,
+        image_url: str | None = None,
+        image_base64: str | None = None,
+    ) -> dict:
+        """Set the photo of a custom recipe via the Cloudinary upload flow.
+
+        Three steps: fetch an upload signature from Cookidoo, upload the
+        binary to the Vorwerk Cloudinary account, then PATCH the image
+        reference onto the recipe. The image-only partial PATCH is verified
+        live on cookidoo.de (test_image_roundtrip): the remaining fields
+        survive untouched.
+        """
+        if (image_url is None) == (image_base64 is None):
+            raise ValueError(
+                "Provide exactly one image source: image_url or image_base64"
+            )
+        if image_url is not None:
+            data = await self._download_image(image_url)
+        else:
+            data = _decode_base64_image(image_base64)
+        extension, content_type = _detect_image_format(data)
+
+        timestamp = int(time.time())
+        signature = await self._fetch_image_signature(timestamp)
+        public_id, image_format = await self._upload_image_to_cloudinary(
+            data, extension, content_type, timestamp, signature
+        )
+        image = f"{public_id}.{image_format}"
+
+        patch_url = (
+            f"{self._base_url}/created-recipes/{self.localization.language}/{recipe_id}"
+        )
+        status, text = await self._patch(
+            patch_url, {"image": image, "isImageOwnedByUser": False}
+        )
+        if status not in (200, 204):
+            self._raise_for_status(
+                f"Setting image on custom recipe {recipe_id}", status, text
+            )
+        return {
+            "recipe_id": recipe_id,
+            "image": image,
+            "image_display_url": (
+                f"{IMAGE_DISPLAY_BASE_URL}/{IMAGE_TRANSFORMATION}/{image}"
+            ),
+        }
+
+    async def _download_image(self, image_url: str) -> bytes:
+        """Download an image over https, capping the size while reading."""
+        if urlparse(image_url).scheme != "https":
+            raise ValueError(f"image_url must use https, got {image_url!r}")
+        # No auth headers: this request goes to a foreign host.
+        async with self._session.get(image_url) as resp:
+            # aiohttp follows redirects across schemes, so the https-only
+            # rule must hold for every hop, not just the initial URL.
+            if resp.url.scheme != "https" or any(
+                entry.url.scheme != "https" for entry in resp.history
+            ):
+                raise ValueError(
+                    f"image_url must use https, but {image_url!r} "
+                    f"redirected to {str(resp.url)!r}"
+                )
+            if resp.status != 200:
+                # Not a Cookidoo endpoint: a 401 here is no session expiry
+                # and must not go through the 401-aware _raise_for_status.
+                snippet = await _read_error_snippet(resp)
+                raise RuntimeError(
+                    f"Downloading image from {image_url} failed "
+                    f"with status {resp.status}: {snippet}"
+                )
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.content.iter_chunked(64 * 1024):
+                total += len(chunk)
+                if total > MAX_IMAGE_BYTES:
+                    raise ValueError(
+                        f"Image download from {image_url} exceeded "
+                        f"the maximum of {MAX_IMAGE_BYTES} bytes"
+                    )
+                chunks.append(chunk)
+        return b"".join(chunks)
+
+    async def _fetch_image_signature(self, timestamp: int) -> str:
+        """Fetch the Cloudinary upload signature from Cookidoo."""
+        url = (
+            f"{self._base_url}/created-recipes/{self.localization.language}"
+            f"/image/signature"
+        )
+        async with self._session.post(
+            url,
+            json={"source": IMAGE_SOURCE, "timestamp": timestamp},
+            headers=self._headers(),
+        ) as resp:
+            if not 200 <= resp.status < 300:
+                self._raise_for_status(
+                    "Requesting image upload signature", resp.status, await resp.text()
+                )
+            body = await resp.json(content_type=None)
+        signature = body.get("signature") if isinstance(body, dict) else None
+        if not signature:
+            raise RuntimeError(
+                f"Image signature response contains no signature: {body!r}"
+            )
+        return signature
+
+    async def _upload_image_to_cloudinary(
+        self,
+        data: bytes,
+        extension: str,
+        content_type: str,
+        timestamp: int,
+        signature: str,
+    ) -> tuple[str, str]:
+        """Upload the image binary to the Vorwerk Cloudinary account."""
+        form = aiohttp.FormData()
+        form.add_field(
+            "file",
+            data,
+            filename=f"recipe-image.{extension}",
+            content_type=content_type,
+        )
+        form.add_field("api_key", CLOUDINARY_API_KEY)
+        form.add_field("timestamp", str(timestamp))
+        form.add_field("source", IMAGE_SOURCE)
+        form.add_field("upload_preset", CLOUDINARY_UPLOAD_PRESET)
+        form.add_field("signature", signature)
+        async with self._session.post(CLOUDINARY_UPLOAD_URL, data=form) as resp:
+            if not 200 <= resp.status < 300:
+                # Not a Cookidoo endpoint: a 401 from Cloudinary is no
+                # Cookidoo session expiry and must not trigger a re-login.
+                snippet = await _read_error_snippet(resp)
+                raise RuntimeError(
+                    f"Uploading image to Cloudinary failed "
+                    f"with status {resp.status}: {snippet}"
+                )
+            body = await resp.json(content_type=None)
+        public_id = body.get("public_id")
+        image_format = body.get("format")
+        if not public_id or not image_format:
+            raise RuntimeError(
+                f"Cloudinary response misses public_id or format: {body!r}"
+            )
+        return public_id, image_format
 
     def _normalize_custom_recipe(self, item: dict) -> dict:
         recipe_id = item.get("recipeId") or item.get("id")

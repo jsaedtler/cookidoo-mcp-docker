@@ -44,6 +44,9 @@ class FakeCookidooClient:
         self.created: list[tuple[str, dict]] = []
         self.closed = False
         self.invalidated = False
+        self.image_calls: list[tuple] = []
+        self.image_fail: Exception | None = None
+        self.full_view_calls: list[str] = []
 
     async def ensure_login(self) -> None:
         pass
@@ -70,6 +73,29 @@ class FakeCookidooClient:
                 "url": "https://cookidoo.de/created-recipes/de-DE/r-1",
             }
         ]
+
+    async def get_custom_recipe(self, recipe_id: str) -> dict:
+        self.full_view_calls.append(recipe_id)
+        return {"recipeId": recipe_id, "recipeContent": {"name": "Tomatensuppe"}}
+
+    async def set_recipe_image(
+        self,
+        recipe_id: str,
+        *,
+        image_url: str | None = None,
+        image_base64: str | None = None,
+    ) -> dict:
+        if self.image_fail is not None:
+            raise self.image_fail
+        self.image_calls.append((recipe_id, image_url, image_base64))
+        return {
+            "recipe_id": recipe_id,
+            "image": "prod/img/customer-recipe/abc.jpg",
+            "image_display_url": (
+                "https://ugc.assets.tmecosys.com/image/upload/"
+                "t_web_rdp_recipe_584x480/prod/img/customer-recipe/abc.jpg"
+            ),
+        }
 
 
 def install_fake() -> FakeCookidooClient:
@@ -163,6 +189,111 @@ async def test_add_items_to_shopping_list():
         )
     assert fake.api.calls == [("add_additional_items", ["Milch", "Brot"])]
     assert [item["name"] for item in result.data] == ["Milch", "Brot"]
+
+
+async def test_set_recipe_image_tool_listed():
+    install_fake()
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+    assert "set_recipe_image" in [tool.name for tool in tools]
+
+
+async def test_set_recipe_image_requires_exactly_one_source():
+    fake = install_fake()
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError, match="Bildquelle"):
+            await client.call_tool("set_recipe_image", {"recipe_id": "r-1"})
+        with pytest.raises(ToolError, match="Bildquelle"):
+            await client.call_tool(
+                "set_recipe_image",
+                {
+                    "recipe_id": "r-1",
+                    "image_url": "https://example.com/a.jpg",
+                    "image_base64": "aGk=",
+                },
+            )
+    assert fake.image_calls == []
+
+
+async def test_set_recipe_image_delegates_to_client():
+    fake = install_fake()
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "set_recipe_image",
+            {"recipe_id": "r-1", "image_url": "https://example.com/a.jpg"},
+        )
+    assert fake.image_calls == [("r-1", "https://example.com/a.jpg", None)]
+    assert result.data["image"] == "prod/img/customer-recipe/abc.jpg"
+    assert "t_web_rdp_recipe_584x480" in result.data["image_display_url"]
+
+
+async def test_get_custom_recipe_uses_full_view_client_method():
+    fake = install_fake()
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_custom_recipe", {"recipe_id": "r-1"})
+    assert fake.full_view_calls == ["r-1"]
+    assert result.data["recipeId"] == "r-1"
+
+
+async def test_upload_recipe_with_image_sets_image_after_create(monkeypatch):
+    monkeypatch.setenv("THERMOMIX_MODEL", "TM7")
+    fake = install_fake()
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "upload_recipe",
+            {
+                "name": "Tomatensuppe",
+                "ingredients": [{"name": "Tomaten", "quantity": "500", "unit": "g"}],
+                "steps": [{"text": "Die Tomaten zerkleinern."}],
+                "image_base64": "aGk=",
+            },
+        )
+    assert fake.created[0][0] == "Tomatensuppe"
+    assert fake.image_calls == [("r-1", None, "aGk=")]
+    assert result.data["recipe_id"] == "r-1"
+    assert result.data["image"] == "prod/img/customer-recipe/abc.jpg"
+    assert "t_web_rdp_recipe_584x480" in result.data["image_display_url"]
+    assert "image_warning" not in result.data
+
+
+async def test_upload_recipe_with_both_image_sources_fails_before_create():
+    fake = install_fake()
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError, match="Bildquelle"):
+            await client.call_tool(
+                "upload_recipe",
+                {
+                    "name": "Tomatensuppe",
+                    "ingredients": [
+                        {"name": "Tomaten", "quantity": "500", "unit": "g"}
+                    ],
+                    "steps": [{"text": "Die Tomaten zerkleinern."}],
+                    "image_url": "https://example.com/a.jpg",
+                    "image_base64": "aGk=",
+                },
+            )
+    assert fake.created == []
+    assert fake.image_calls == []
+
+
+async def test_upload_recipe_image_error_becomes_warning():
+    fake = install_fake()
+    fake.image_fail = ValueError("Bild kaputt")
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "upload_recipe",
+            {
+                "name": "Tomatensuppe",
+                "ingredients": [{"name": "Tomaten", "quantity": "500", "unit": "g"}],
+                "steps": [{"text": "Die Tomaten zerkleinern."}],
+                "image_url": "https://example.com/a.jpg",
+            },
+        )
+    # The recipe upload itself must survive a failing image step.
+    assert len(fake.created) == 1
+    assert result.data["recipe_id"] == "r-1"
+    assert "Bild kaputt" in result.data["image_warning"]
+    assert "image" not in result.data or result.data.get("image") is None
 
 
 async def test_prompt_contains_guide_and_dish():

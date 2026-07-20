@@ -25,7 +25,7 @@ All code lives in `src/cookidoo_mcp/`; each module has one job:
 - `cookidoo_client.py` - the only Cookidoo coupling point. Login/read/delete/shopping list/calendar go through the released `cookidoo-api` library; creating and listing custom recipes use raw POST+PATCH/GET on the undocumented `created-recipes/{language}` endpoints (reusing the library session and bearer token), because the released library cannot create recipes from scratch. When upstream ships create/list (see miaucl/cookidoo-api PR #179), only this adapter changes.
 - `guidance.py` - German authoring rules (RECIPE_GUIDE, SERVER_INSTRUCTIONS).
 - `auth.py` - optional GitHub OAuth (FastMCP GitHubProvider, active only when GITHUB_CLIENT_ID is set) plus a mandatory allowlist middleware: the provider alone would accept any GitHub account. OAuth state persists in a file store under MCP_STATE_DIR; storage keys are hashed because CIMD client IDs are URLs and raw slashes break file paths.
-- `server.py` - FastMCP wiring (10 tools, prompt, resource), lazy Cookidoo login with re-login on auth expiry, and explicit dual-stack socket binding (asyncio forces IPV6_V6ONLY, which would silently black-hole IPv4 behind Docker ip6tables DNAT).
+- `server.py` - FastMCP wiring (11 tools, prompt, resource), lazy Cookidoo login with re-login on auth expiry, and explicit dual-stack socket binding (asyncio forces IPV6_V6ONLY, which would silently black-hole IPv4 behind Docker ip6tables DNAT).
 
 Tests follow TDD: unit and integration tests run offline (fastmcp in-memory Client against the server instance, aioresponses for the raw HTTP layer); do not open the fastmcp Client inside pytest fixtures.
 
@@ -35,8 +35,9 @@ Hard-won by probing the real PATCH validation; do not regress these:
 
 - TTS `data.speed` accepts numeric half steps `"0.5"`-`"10"` and `"soft"` (= Ruehrstufe). Every turbo spelling is rejected - turbo stays text-only in the notation.
 - Temperature `{"value": "varoma", "unit": "C"}` is accepted.
-- The GET endpoint returns a simplified read model without annotations, so annotation persistence cannot be verified via the API.
-- PATCH requires the complete document; a failed PATCH leaves an orphaned stub recipe, which the client cleans up best-effort.
+- GET with Accept header `application/vnd.vorwerk.customer-recipe.full+json` returns the full view including annotations; the plain GET only returns the simplified schema.org read model. `GET /created-recipes/{lang}/device/recipes/{id}` is the device view (step `Type` `"CustomerAnnotations"` = guided step, `"CustomerText"` = degraded) and serves as the verification oracle for annotation persistence. Both verified live on cookidoo.de (e2e, 2026-07-20); the device view confirmed that our TTS annotations arrive as guided steps.
+- Partial PATCH works: an image-only PATCH leaves name, steps and ingredients untouched (verified live on cookidoo.de). The create flow still sends the complete document; a failed PATCH there leaves an orphaned stub recipe, which the client cleans up best-effort.
+- Recipe images use a 3-step flow (verified live end-to-end): signature from POST `created-recipes/{language}/image/signature`, multipart upload to Cloudinary `vorwerk-users-gc` (public api_key and upload preset, no secrets), then a partial PATCH of the `image` field. Cloudinary rejects images below 80x80 pixels (aws_rek moderation) and transcodes PNG uploads to jpg server-side.
 
 ## Deployment reality
 
